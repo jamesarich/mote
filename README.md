@@ -69,3 +69,7 @@ A panel that loses its host says why and offers Reconnect. After a refused PIN i
 Built with the [Kotlin Toolchain](https://kotlin-toolchain.org): `./kotlin build`, `./kotlin test`.
 
 Preview the docs site with `uvx --with-requirements .github/docs-requirements.txt zensical serve`.
+
+## License
+
+[GPL-3.0](LICENSE).
