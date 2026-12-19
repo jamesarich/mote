@@ -1,0 +1,7 @@
+product: android/app
+
+settings:
+  android:
+    applicationId: dev.xrdesk.client
+    namespace: dev.xrdesk.client
+    minSdk: 26
