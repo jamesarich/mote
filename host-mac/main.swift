@@ -473,6 +473,22 @@ func lanAddress() -> String {
     return best
 }
 
+/// The app icon's screen and mote, as a menu bar template.
+func menuIcon() -> NSImage {
+    let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
+        let screen = NSBezierPath(roundedRect: NSRect(x: 2, y: 4, width: 14, height: 10), xRadius: 2, yRadius: 2)
+        screen.lineWidth = 1.5
+        NSColor.black.setStroke()
+        screen.stroke()
+        NSColor.black.setFill()
+        NSBezierPath(ovalIn: NSRect(x: 7.25, y: 7.25, width: 3.5, height: 3.5)).fill()
+        return true
+    }
+    image.isTemplate = true
+    image.accessibilityDescription = "Mote"
+    return image
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var item: NSStatusItem!
     private var server: Server!
@@ -489,8 +505,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         log("started on \(lanAddress()):\(port), screen recording \(screen ? "granted" : "missing"), accessibility \(control ? "granted" : "missing")")
 
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.image = NSImage(systemSymbolName: "visionpro", accessibilityDescription: "Mote")
-            ?? NSImage(systemSymbolName: "display", accessibilityDescription: "Mote")
+        item.button?.image = menuIcon()
         let menu = NSMenu()
         menu.addItem(withTitle: "\(lanAddress()):\(port)", action: nil, keyEquivalent: "")
         menu.addItem(withTitle: "PIN \(pin)", action: nil, keyEquivalent: "")

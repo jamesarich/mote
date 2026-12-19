@@ -1,34 +1,48 @@
 # Mote
 
-View and control a Mac from an Android headset or tablet over the LAN.
+View and control your computers from an Android headset or tablet over the LAN. Each host opens as its own panel, so several can sit side by side.
 
-- `host/` is a menu-bar Mac app: ScreenCaptureKit frames of the main display as JPEG over one TCP socket, input injected with `CGEvent`.
-- `app/` is a plain Android app with no dependencies, shown as a 2D panel on Android XR.
+- `host-mac/` is a menu-bar Mac app: ScreenCaptureKit frames of the main display, input injected with `CGEvent`.
+- `host-linux/` is a Python service for GNOME on Wayland, through Mutter's RemoteDesktop and ScreenCast D-Bus API.
+- `app/` is a plain Android app with no dependencies, shown as 2D panels on Android XR.
+- `PROTOCOL.md` is the wire format the hosts and the app share.
 
-## Host
+## Mac host
 
 ```sh
-host/build.sh
-open host/build/Mote.app
+host-mac/build.sh
+open host-mac/build/Mote.app
 ```
 
-Grant Mote both Screen Recording and Accessibility in System Settings → Privacy & Security, then quit and reopen it. The menu shows the address and PIN. Capture runs only while a client is connected. The log is `~/Library/Logs/mote.log`.
+Grant Mote both Screen Recording and Accessibility in System Settings → Privacy & Security, allow it in the firewall's incoming-connections dialog, then quit and reopen it. The menu shows the address and PIN. The log is `~/Library/Logs/mote.log`.
+
+## Linux host
+
+```sh
+host-linux/install.sh
+```
+
+This installs and starts a systemd user service and prints the address and PIN; `host-linux/mote.py pin` prints them again. It needs the system Python with GObject and GStreamer's PipeWire plugin, which a GNOME desktop already has. GNOME shows its screen-sharing indicator while a client is connected. The log is `journalctl --user -u mote`.
 
 ## Client
 
 ```sh
 ./kotlin build
 adb install -r -g build/tasks/_app_buildAndroidDebug/gradle-project-debug.apk
-adb shell am start -n dev.mote.client/.MainActivity -e host <mac-ip> -e pin <pin>
+adb shell am start -n dev.mote.client/.MainActivity -e host <ip> -e pin <pin> -e name <name>
 ```
 
-The `host` and `pin` extras are saved, so later launches connect on their own. Without them the app asks for both.
+The launcher is the host list: add a host by name, address and PIN, then tap it to open its panel. The `am start` extras save a host and open it without typing in the headset.
+
+In a session, Menu in the corner holds:
+
+- Mouse and Keys, which stop pointer or keyboard input from reaching the host.
+- Clipboard, which syncs text both ways. A host's clipboard reaches the headset when it changes, and the headset's reaches a host when that host's panel has focus.
+- Keyboard, which raises the on-screen keyboard. It types text, so shortcuts need a hardware keyboard.
 
 ## Limits
 
-- The stream is not encrypted and the PIN is the only check: use it on a network you trust. Ten wrong PINs lock connections until the host restarts.
-- The Keyboard button raises the on-screen keyboard; it types text, so shortcuts need a hardware keyboard.
-- Menu in the panel's corner holds the Mouse, Keys and Clipboard toggles. Clipboard sync is text only, both ways, and crosses the network unencrypted; entries a password manager marks concealed are not sent.
-- Main display only, JPEG at up to 1920 px wide and 30 fps.
-
-The wire format is at the top of `PROTOCOL.md`.
+- The stream and the clipboard are not encrypted and the PIN is the only check: use it on a network you trust. Ten wrong PINs lock connections until the host restarts.
+- Capture runs only while a client is connected, and covers one display: the main one on a Mac, the primary monitor on GNOME.
+- Frames are JPEG at up to 1920 px wide and 30 fps.
+- The Mac host does not send clipboard entries a password manager marks concealed. The Linux host has no such filter.

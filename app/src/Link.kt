@@ -1,0 +1,144 @@
+package dev.mote.client
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import java.io.BufferedOutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.nio.ByteBuffer
+import java.util.concurrent.LinkedBlockingQueue
+import kotlin.concurrent.thread
+
+const val DEFAULT_PORT = 7878
+const val MAX_CLIP_BYTES = 60_000
+private const val MSG_HELLO = 1
+private const val MSG_POINTER = 2
+private const val MSG_SCROLL = 3
+private const val MSG_KEY = 4
+private const val MSG_TEXT = 5
+private const val MSG_CLIP_SET = 6
+private const val MSG_CLIP_ENABLE = 7
+private const val MSG_FRAME = 16
+private const val MSG_OK = 17
+private const val MSG_DENIED = 18
+private const val MSG_CLIP = 19
+private const val MAX_TEXT_CHARS = 1000
+private const val MAX_FRAME_BYTES = 16 shl 20
+
+/** What one session's toggles allow; read on the input paths and the reader thread. */
+class Toggles {
+    @Volatile var mouse = true
+
+    @Volatile var keys = true
+
+    @Volatile var clipboard = true
+}
+
+/** One connection to a host: a reader thread that decodes frames and a writer thread for input. See PROTOCOL.md. */
+class Link(
+    private val host: String,
+    private val port: Int,
+    private val pin: String,
+    private val toggles: Toggles,
+    private val onFrame: (Bitmap) -> Unit,
+    private val onClipboard: (String) -> Unit,
+    private val onConnected: () -> Unit,
+    private val onClosed: (String) -> Unit,
+) {
+    private val socket = Socket()
+    private val outbox = LinkedBlockingQueue<ByteArray>()
+
+    @Volatile private var closed = false
+
+    fun start() {
+        thread(name = "mote-read") {
+            var reason = "Disconnected"
+            try {
+                socket.tcpNoDelay = true
+                socket.connect(InetSocketAddress(host, port), 5000)
+                thread(name = "mote-write") { write() }
+                send(MSG_HELLO, pin.toByteArray())
+                reason = read()
+            } catch (e: Exception) {
+                if (!closed) reason = e.message ?: e.javaClass.simpleName
+            } finally {
+                close()
+                onClosed(reason)
+            }
+        }
+    }
+
+    private fun read(): String {
+        val input = DataInputStream(socket.getInputStream().buffered(1 shl 16))
+        val options = BitmapFactory.Options().apply { inMutable = true }
+        var buffer = ByteArray(1 shl 18)
+        while (true) {
+            val type = input.readUnsignedByte()
+            val length = input.readInt()
+            if (length < 0 || length > MAX_FRAME_BYTES) return "Bad frame from host"
+            if (buffer.size < length) buffer = ByteArray(length)
+            input.readFully(buffer, 0, length)
+            when (type) {
+                MSG_OK -> onConnected()
+                MSG_DENIED -> return "Wrong PIN"
+                MSG_CLIP -> onClipboard(String(buffer, 0, length))
+                MSG_FRAME -> {
+                    val bitmap = try {
+                        BitmapFactory.decodeByteArray(buffer, 0, length, options)
+                    } catch (_: IllegalArgumentException) {
+                        options.inBitmap = null
+                        BitmapFactory.decodeByteArray(buffer, 0, length, options)
+                    } ?: continue
+                    options.inBitmap = bitmap
+                    onFrame(bitmap)
+                }
+            }
+        }
+    }
+
+    private fun write() {
+        try {
+            val out = DataOutputStream(BufferedOutputStream(socket.getOutputStream()))
+            while (!closed) {
+                out.write(outbox.take())
+                if (outbox.isEmpty()) out.flush()
+            }
+        } catch (_: Exception) {
+            close()
+        }
+    }
+
+    private fun send(type: Int, payload: ByteArray) {
+        if (closed) return
+        outbox.put(ByteBuffer.allocate(5 + payload.size).put(type.toByte()).putInt(payload.size).put(payload).array())
+    }
+
+    fun pointer(action: Int, button: Int, x: Float, y: Float) {
+        if (!toggles.mouse) return
+        send(MSG_POINTER, ByteBuffer.allocate(10).put(action.toByte()).put(button.toByte()).putFloat(x).putFloat(y).array())
+    }
+
+    fun scroll(dx: Float, dy: Float) {
+        if (toggles.mouse) send(MSG_SCROLL, ByteBuffer.allocate(8).putFloat(dx).putFloat(dy).array())
+    }
+
+    fun key(down: Boolean, keyCode: Int) {
+        if (toggles.keys) send(MSG_KEY, ByteBuffer.allocate(5).put(if (down) 1 else 0).putInt(keyCode).array())
+    }
+
+    fun text(text: String) {
+        if (toggles.keys && text.isNotEmpty()) send(MSG_TEXT, text.take(MAX_TEXT_CHARS).toByteArray())
+    }
+
+    fun clipboard(text: String) = send(MSG_CLIP_SET, text.toByteArray())
+
+    fun clipboardEnable(on: Boolean) = send(MSG_CLIP_ENABLE, byteArrayOf(if (on) 1 else 0))
+
+    fun close() {
+        closed = true
+        outbox.offer(ByteArray(0))
+        runCatching { socket.close() }
+    }
+}
