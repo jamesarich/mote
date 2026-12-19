@@ -1,0 +1,483 @@
+#!/usr/bin/python3
+"""Mote host for GNOME on Wayland, through Mutter's RemoteDesktop and ScreenCast D-Bus API.
+
+Wire format: ../PROTOCOL.md. Run `mote.py pin` to print the address and PIN.
+"""
+
+import os
+import secrets
+import socket
+import struct
+import sys
+import threading
+import time
+
+import gi
+
+gi.require_version("Gst", "1.0")
+from gi.repository import Gio, GLib, Gst  # noqa: E402
+
+PORT = 7878
+MAX_WIDTH = 1920
+FPS = 30
+JPEG_QUALITY = 60
+MAX_AUTH_FAILURES = 10
+MAX_PAYLOAD = 1 << 16
+MAX_TEXT = 4096
+
+HELLO, POINTER, SCROLL, KEY, TEXT, CLIP_SET, CLIP_ENABLE = 1, 2, 3, 4, 5, 6, 7
+FRAME, OK, DENIED, CLIP = 16, 17, 18, 19
+
+RD = "org.gnome.Mutter.RemoteDesktop"
+SC = "org.gnome.Mutter.ScreenCast"
+TEXT_MIME = "text/plain;charset=utf-8"
+PIN_PATH = os.path.join(GLib.get_user_config_dir(), "mote", "pin")
+
+BUTTONS = {0: 0x110, 1: 0x111, 2: 0x112}  # BTN_LEFT, BTN_RIGHT, BTN_MIDDLE
+KEY_ENTER = 28
+
+
+def _keymap():
+    """Android KeyEvent keycode -> Linux evdev keycode (input-event-codes.h)."""
+    m = {
+        66: 28, 67: 14, 112: 111, 61: 15, 62: 57, 111: 1,
+        19: 103, 20: 108, 21: 105, 22: 106,
+        59: 42, 60: 54, 57: 56, 58: 100, 113: 29, 114: 97, 117: 125, 118: 126, 115: 58,
+        55: 51, 56: 52, 69: 12, 70: 13, 71: 26, 72: 27, 73: 43, 74: 39, 75: 40, 76: 53, 68: 41,
+        92: 104, 93: 109, 122: 102, 123: 107,
+    }
+    letters = [30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25, 16, 19, 31, 20, 22, 47, 17, 45, 21, 44]
+    m.update({29 + i: code for i, code in enumerate(letters)})
+    m.update({7 + i: code for i, code in enumerate([11, 2, 3, 4, 5, 6, 7, 8, 9, 10])})
+    m.update({131 + i: code for i, code in enumerate([59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 87, 88])})
+    return m
+
+
+KEYMAP = _keymap()
+
+
+def log(message):
+    print(message, file=sys.stderr, flush=True)
+
+
+def packet(kind, payload=b""):
+    return struct.pack(">BI", kind, len(payload)) + payload
+
+
+def load_pin():
+    try:
+        with open(PIN_PATH) as f:
+            return f.read().strip()
+    except FileNotFoundError:
+        pin = f"{secrets.randbelow(1_000_000):06d}"
+        os.makedirs(os.path.dirname(PIN_PATH), mode=0o700, exist_ok=True)
+        with open(os.open(PIN_PATH, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
+            f.write(pin + "\n")
+        return pin
+
+
+def lan_address():
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.connect(("192.0.2.1", 9))  # no packet is sent; this only picks the outbound interface
+            return s.getsockname()[0]
+        except OSError:
+            return "?"
+
+
+class Desktop:
+    """One Mutter remote-desktop session with a screen cast of the primary monitor."""
+
+    def __init__(self, on_frame, on_clip):
+        self.bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+        self.on_frame = on_frame
+        self.on_clip = on_clip
+        self.lock = threading.RLock()
+        self.session = None
+        self.stream = None
+        self.size = (1, 1)
+        self.pipeline = None
+        self.subs = []
+        self.clip_out = b""
+
+    def _call(self, dest, path, iface, method, args=None):
+        return self.bus.call_sync(dest, path, iface, method, args, None, Gio.DBusCallFlags.NONE, 5000, None)
+
+    def notify(self, method, signature, *args):
+        """Send one input event; a session that is gone drops it."""
+        with self.lock:
+            session = self.session
+        if session is None:
+            return
+        try:
+            self._call(RD, session, RD + ".Session", method, GLib.Variant(signature, args))
+        except GLib.Error as e:
+            log(f"{method} failed: {e.message}")
+
+    def start(self):
+        with self.lock:
+            if self.session is not None:
+                return
+            session = self._call(RD, "/org/gnome/Mutter/RemoteDesktop", RD, "CreateSession").unpack()[0]
+            get = GLib.Variant("(ss)", (RD + ".Session", "SessionId"))
+            session_id = self._call(RD, session, "org.freedesktop.DBus.Properties", "Get", get).unpack()[0]
+            link = GLib.Variant("(a{sv})", ({"remote-desktop-session-id": GLib.Variant("s", session_id)},))
+            cast = self._call(SC, "/org/gnome/Mutter/ScreenCast", SC, "CreateSession", link).unpack()[0]
+            record = GLib.Variant("(sa{sv})", ("", {"cursor-mode": GLib.Variant("u", 1)}))
+            stream = self._call(SC, cast, SC + ".Session", "RecordMonitor", record).unpack()[0]
+            get = GLib.Variant("(ss)", (SC + ".Stream", "Parameters"))
+            params = self._call(SC, stream, "org.freedesktop.DBus.Properties", "Get", get).unpack()[0]
+            self.size = params.get("size", (1920, 1080))
+            sub = self.bus.signal_subscribe
+            self.subs = [
+                sub(SC, SC + ".Stream", "PipeWireStreamAdded", stream, None, 0, self._stream_added),
+                sub(RD, RD + ".Session", "SelectionOwnerChanged", session, None, 0, self._owner_changed),
+                sub(RD, RD + ".Session", "SelectionTransfer", session, None, 0, self._transfer),
+                sub(RD, RD + ".Session", "Closed", session, None, 0, self._closed),
+            ]
+            self.session, self.stream = session, stream
+            self._call(RD, session, RD + ".Session", "Start")
+            try:
+                self._call(RD, session, RD + ".Session", "EnableClipboard", GLib.Variant("(a{sv})", ({},)))
+            except GLib.Error as e:
+                log(f"clipboard unavailable: {e.message}")
+            log(f"session started, {self.size[0]}x{self.size[1]}")
+
+    def stop(self):
+        with self.lock:
+            session, self.session, self.stream = self.session, None, None
+            pipeline, self.pipeline = self.pipeline, None
+            subs, self.subs = self.subs, []
+        for sub in subs:
+            self.bus.signal_unsubscribe(sub)
+        if pipeline is not None:
+            pipeline.set_state(Gst.State.NULL)
+        if session is not None:
+            try:
+                self._call(RD, session, RD + ".Session", "Stop")
+            except GLib.Error:
+                pass
+            log("session stopped")
+
+    def _closed(self, *_):
+        log("session closed by the desktop")
+        with self.lock:
+            self.session = None
+        self.stop()
+
+    def _stream_added(self, _bus, _sender, _path, _iface, _signal, params):
+        width, height = self.size
+        scale = ""
+        if width > MAX_WIDTH:
+            out_height = (MAX_WIDTH * height // width) & ~1
+            scale = f"videoscale ! video/x-raw,width={MAX_WIDTH},height={out_height} ! "
+        pipeline = Gst.parse_launch(
+            f"pipewiresrc path={params.unpack()[0]} do-timestamp=true keepalive-time=1000 ! "
+            f"videorate drop-only=true max-rate={FPS} ! videoconvert ! {scale}"
+            f"jpegenc quality={JPEG_QUALITY} ! appsink name=sink emit-signals=true max-buffers=1 drop=true sync=false"
+        )
+        pipeline.get_by_name("sink").connect("new-sample", self._sample)
+        bus = pipeline.get_bus()
+        bus.add_signal_watch()
+        bus.connect("message::error", lambda _b, m: log(f"capture error: {m.parse_error()[0].message}"))
+        with self.lock:
+            if self.session is None:
+                return
+            self.pipeline = pipeline
+        pipeline.set_state(Gst.State.PLAYING)
+
+    def _sample(self, sink):
+        buffer = sink.emit("pull-sample").get_buffer()
+        ok, info = buffer.map(Gst.MapFlags.READ)
+        if ok:
+            self.on_frame(bytes(info.data))
+            buffer.unmap(info)
+        return Gst.FlowReturn.OK
+
+    def pointer(self, x, y):
+        with self.lock:
+            stream, (width, height) = self.stream, self.size
+        if stream is not None:
+            x, y = min(max(x, 0.0), 1.0), min(max(y, 0.0), 1.0)
+            self.notify("NotifyPointerMotionAbsolute", "(sdd)", stream, x * (width - 1), y * (height - 1))
+
+    def set_clipboard(self, data):
+        self.clip_out = data
+        mimes = GLib.Variant("as", [TEXT_MIME, "text/plain", "UTF8_STRING"])
+        self.notify("SetSelection", "(a{sv})", {"mime-types": mimes})
+
+    def _fd_call(self, method, args):
+        with self.lock:
+            session = self.session
+        if session is None:
+            return None
+        reply, fds = self.bus.call_with_unix_fd_list_sync(
+            RD, session, RD + ".Session", method, args, None, Gio.DBusCallFlags.NONE, 5000, None, None
+        )
+        return fds.get(reply.unpack()[0])
+
+    # Mutter marks the selections this session set, so a clipboard a client handed over is not read back.
+    def _owner_changed(self, _bus, _sender, _path, _iface, _signal, params):
+        options = params.unpack()[0]
+        if options.get("session-is-owner") or TEXT_MIME not in options.get("mime-types", []):
+            return
+        threading.Thread(target=self._read_selection, daemon=True).start()
+
+    def _read_selection(self):
+        try:
+            fd = self._fd_call("SelectionRead", GLib.Variant("(s)", (TEXT_MIME,)))
+            if fd is None:
+                return
+            with os.fdopen(fd, "rb") as f:
+                data = f.read(MAX_PAYLOAD + 1)
+        except (GLib.Error, OSError) as e:
+            log(f"clipboard read failed: {e}")
+            return
+        if 0 < len(data) <= MAX_PAYLOAD:
+            self.on_clip(data)
+
+    def _transfer(self, _bus, _sender, _path, _iface, _signal, params):
+        _mime, serial = params.unpack()
+        threading.Thread(target=self._write_selection, args=(serial,), daemon=True).start()
+
+    def _write_selection(self, serial):
+        ok = False
+        try:
+            fd = self._fd_call("SelectionWrite", GLib.Variant("(u)", (serial,)))
+            if fd is not None:
+                with os.fdopen(fd, "wb") as f:
+                    f.write(self.clip_out)
+                ok = True
+        except (GLib.Error, OSError) as e:
+            log(f"clipboard write failed: {e}")
+        self.notify("SelectionWriteDone", "(ub)", serial, ok)
+
+
+class Client:
+    def __init__(self, sock, address):
+        self.sock = sock
+        self.address = f"{address[0]}:{address[1]}"
+        self.clipboard = False
+        self.cond = threading.Condition()
+        self.control = []
+        self.frame = None
+        self.closed = False
+
+    def read(self):
+        kind, length = struct.unpack(">BI", self._exactly(5))
+        if length > MAX_PAYLOAD:
+            raise EOFError
+        return kind, self._exactly(length)
+
+    def _exactly(self, count):
+        data = b""
+        while len(data) < count:
+            chunk = self.sock.recv(count - len(data))
+            if not chunk:
+                raise EOFError
+            data += chunk
+        return data
+
+    def send(self, message):
+        with self.cond:
+            self.control.append(message)
+            self.cond.notify()
+
+    def offer(self, jpeg):
+        """Queue a frame, replacing one the writer has not sent yet."""
+        with self.cond:
+            self.frame = jpeg
+            self.cond.notify()
+
+    def write(self):
+        try:
+            while True:
+                with self.cond:
+                    self.cond.wait_for(lambda: self.control or self.frame or self.closed)
+                    if self.closed:
+                        return
+                    control, self.control = self.control, []
+                    frame, self.frame = self.frame, None
+                for message in control:
+                    self.sock.sendall(message)
+                if frame:
+                    self.sock.sendall(packet(FRAME, frame))
+        except OSError:
+            self.close()
+
+    def close(self):
+        with self.cond:
+            self.closed = True
+            self.cond.notify()
+        try:
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        self.sock.close()
+
+
+class Server:
+    def __init__(self, pin):
+        self.pin = pin.encode()
+        self.lock = threading.Lock()
+        self.clients = set()
+        self.failures = 0
+        self.last_frame = None
+        self.last_clip = None
+        self.buttons = set()
+        self.keys = set()
+        self.scroll = [0.0, 0.0]
+        self.desktop = Desktop(self.frame, self.clip)
+
+    def listen(self):
+        listener = socket.create_server(("", PORT), reuse_port=False)
+        log(f"listening on {lan_address()}:{PORT}")
+        while True:
+            sock, address = listener.accept()
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            threading.Thread(target=self.serve, args=(Client(sock, address),), daemon=True).start()
+
+    def frame(self, jpeg):
+        with self.lock:
+            self.last_frame = jpeg
+            clients = list(self.clients)
+        for c in clients:
+            c.offer(jpeg)
+
+    def clip(self, data):
+        with self.lock:
+            self.last_clip = data
+            clients = [c for c in self.clients if c.clipboard]
+        for c in clients:
+            c.send(packet(CLIP, data))
+
+    def serve(self, c):
+        joined = False
+        try:
+            c.sock.settimeout(5)
+            kind, body = c.read()
+            if kind != HELLO:
+                return
+            with self.lock:
+                good = self.failures < MAX_AUTH_FAILURES and secrets.compare_digest(body, self.pin)
+                if not good:
+                    self.failures += 1
+                    failures = self.failures
+            if not good:
+                log(f"auth failed from {c.address} ({failures}/{MAX_AUTH_FAILURES}, locked at the limit until restart)")
+                time.sleep(1)
+                c.sock.sendall(packet(DENIED))
+                return
+            c.sock.settimeout(None)
+            threading.Thread(target=c.write, daemon=True).start()
+            c.send(packet(OK))
+            self.join(c)
+            joined = True
+            while True:
+                self.handle(c, *c.read())
+        except (OSError, EOFError, struct.error):
+            pass
+        finally:
+            c.close()
+            if joined:
+                self.leave(c)
+
+    def join(self, c):
+        log(f"client connected {c.address}")
+        with self.lock:
+            self.clients.add(c)
+            first = len(self.clients) == 1
+            frame = self.last_frame
+        if frame:
+            c.offer(frame)
+        if first:
+            try:
+                self.desktop.start()
+            except GLib.Error as e:
+                log(f"session failed: {e.message}")
+                self.desktop.stop()
+
+    def leave(self, c):
+        log(f"client disconnected {c.address}")
+        with self.lock:
+            self.clients.discard(c)
+            last = not self.clients
+            buttons, self.buttons = self.buttons, set()
+            keys, self.keys = self.keys, set()
+        for button in buttons:
+            self.desktop.notify("NotifyPointerButton", "(ib)", BUTTONS[button], False)
+        for code in keys:
+            self.desktop.notify("NotifyKeyboardKeycode", "(ub)", code, False)
+        if last:
+            self.desktop.stop()
+            with self.lock:
+                self.last_frame = None
+
+    def handle(self, c, kind, b):
+        if kind == POINTER and len(b) == 10:
+            action, button, x, y = struct.unpack(">BBff", b)
+            if x == x and y == y:
+                self.desktop.pointer(x, y)
+            if action in (1, 2) and button in BUTTONS:
+                down = action == 1
+                with self.lock:
+                    changed = (button not in self.buttons) if down else (button in self.buttons)
+                    (self.buttons.add if down else self.buttons.discard)(button)
+                if changed:
+                    self.desktop.notify("NotifyPointerButton", "(ib)", BUTTONS[button], down)
+        elif kind == SCROLL and len(b) == 8:
+            # Mutter counts wheel steps down and right as positive; Android counts up and right.
+            for axis, (value, sign) in enumerate(zip(struct.unpack(">ff", b)[::-1], (-1, 1))):
+                if value != value or abs(value) > 100:
+                    continue
+                self.scroll[axis] += value * sign
+                steps = int(self.scroll[axis])
+                if steps:
+                    self.scroll[axis] -= steps
+                    self.desktop.notify("NotifyPointerAxisDiscrete", "(ui)", axis, steps)
+        elif kind == KEY and len(b) == 5:
+            down, android = struct.unpack(">Bi", b)
+            code = KEYMAP.get(android)
+            if code is None:
+                return
+            with self.lock:
+                if not down and code not in self.keys:
+                    return
+                (self.keys.add if down else self.keys.discard)(code)
+            self.desktop.notify("NotifyKeyboardKeycode", "(ub)", code, bool(down))
+        elif kind == TEXT and len(b) <= MAX_TEXT:
+            for ch in b.decode("utf-8", "replace"):
+                if ch == "\n":
+                    self.desktop.notify("NotifyKeyboardKeycode", "(ub)", KEY_ENTER, True)
+                    self.desktop.notify("NotifyKeyboardKeycode", "(ub)", KEY_ENTER, False)
+                    continue
+                point = ord(ch)
+                if point < 0x20:
+                    continue
+                keysym = point if point < 0x100 else 0x01000000 + point
+                self.desktop.notify("NotifyKeyboardKeysym", "(ub)", keysym, True)
+                self.desktop.notify("NotifyKeyboardKeysym", "(ub)", keysym, False)
+        elif kind == CLIP_SET:
+            if c.clipboard and b:
+                self.desktop.set_clipboard(b)
+        elif kind == CLIP_ENABLE and len(b) == 1:
+            c.clipboard = b[0] != 0
+            with self.lock:
+                current = self.last_clip
+            if c.clipboard and current:
+                c.send(packet(CLIP, current))
+
+
+def main():
+    pin = load_pin()
+    if sys.argv[1:] == ["pin"]:
+        print(f"{lan_address()}:{PORT}  PIN {pin}")
+        return
+    Gst.init(None)
+    server = Server(pin)
+    threading.Thread(target=server.listen, daemon=True).start()
+    GLib.MainLoop().run()
+
+
+if __name__ == "__main__":
+    main()

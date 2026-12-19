@@ -31,4 +31,4 @@ The `host` and `pin` extras are saved, so later launches connect on their own. W
 - Menu in the panel's corner holds the Mouse, Keys and Clipboard toggles. Clipboard sync is text only, both ways, and crosses the network unencrypted; entries a password manager marks concealed are not sent.
 - Main display only, JPEG at up to 1920 px wide and 30 fps.
 
-The wire format is at the top of `host/main.swift`.
+The wire format is at the top of `PROTOCOL.md`.
