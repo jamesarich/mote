@@ -2,12 +2,9 @@
 
 package dev.mote.client
 
-import android.content.Intent
-import android.content.pm.ApplicationInfo
-import android.os.Bundle
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
+import dev.mote.resources.*
+import org.jetbrains.compose.resources.getString
+import org.jetbrains.compose.resources.stringResource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,7 +44,6 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -59,8 +55,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -70,72 +64,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
-/** The host list. Tapping a host opens its session in a separate task. */
-class MainActivity : ComponentActivity() {
-    private val hosts = mutableStateListOf<Host>()
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
-        super.onCreate(savedInstanceState)
-        setContent {
-            MoteTheme {
-                HostListScreen(
-                    hosts = hosts,
-                    onOpen = { SessionActivity.open(this, it) },
-                    onSave = { host, index ->
-                        Hosts.put(this, host, index)
-                        reload()
-                    },
-                    onRemove = { host ->
-                        Hosts.remove(this, host.id)
-                        reload()
-                    },
-                )
-            }
-        }
-        openFromIntent(intent)
-    }
-
-    override fun onStart() {
-        super.onStart()
-        reload()
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        openFromIntent(intent)
-    }
-
-    private fun reload() {
-        hosts.clear()
-        hosts.addAll(Hosts.load(this))
-    }
-
-    // `adb shell am start -n dev.mote.client/.MainActivity -e host <ip> -e pin <pin> [-e name <name>]`
-    // saves a host and opens it, which skips typing in the headset. Debug builds only: the launcher is
-    // exported, and no other app should be able to point the headset at a host of its choosing.
-    private fun openFromIntent(intent: Intent) {
-        if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) return
-        val address = Host.normalize(intent.getStringExtra("host") ?: return) ?: return
-        intent.removeExtra("host")
-        val known = Hosts.load(this).firstOrNull { it.address == address }
-        val name = intent.getStringExtra("name") ?: known?.name ?: address
-        val made = Host.of(name, address, intent.getStringExtra("pin").orEmpty()) ?: return
-        val host = if (known == null) made else made.copy(id = known.id)
-        Hosts.put(this, host)
-        reload()
-        SessionActivity.open(this, host)
-    }
-}
-
 @Composable
-private fun HostListScreen(
+fun HostListScreen(
     hosts: List<Host>,
     onOpen: (Host) -> Unit,
     onSave: (Host, Int) -> Unit,
     onRemove: (Host) -> Unit,
 ) {
-    val context = LocalContext.current
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val snackbars = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -146,14 +81,14 @@ private fun HostListScreen(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             LargeFlexibleTopAppBar(
-                title = { Text(stringResource(R.string.app_name)) },
-                subtitle = { Text(stringResource(R.string.tagline), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = { Text(stringResource(Res.string.app_name)) },
+                subtitle = { Text(stringResource(Res.string.tagline), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 scrollBehavior = scrollBehavior,
             )
         },
         floatingActionButton = {
             ExtendedFloatingActionButton(
-                text = { Text(stringResource(R.string.add_host)) },
+                text = { Text(stringResource(Res.string.add_host)) },
                 icon = { Icon(MoteIcons.Add, contentDescription = null) },
                 onClick = { adding = true },
             )
@@ -186,8 +121,8 @@ private fun HostListScreen(
                                 onRemove(host)
                                 scope.launch {
                                     val result = snackbars.showSnackbar(
-                                        message = context.getString(R.string.host_removed, host.name),
-                                        actionLabel = context.getString(R.string.undo),
+                                        message = getString(Res.string.host_removed, host.name),
+                                        actionLabel = getString(Res.string.undo),
                                         duration = SnackbarDuration.Long,
                                     )
                                     if (result == SnackbarResult.ActionPerformed) onSave(host, index)
@@ -217,7 +152,7 @@ private fun HostListScreen(
 
 @Composable
 private fun HostCard(host: Host, onOpen: () -> Unit, onEdit: () -> Unit, onRemove: () -> Unit, modifier: Modifier = Modifier) {
-    val open = stringResource(R.string.open_named_host, host.name)
+    val open = stringResource(Res.string.open_named_host, host.name)
     Card(
         onClick = onOpen,
         modifier = modifier.fillMaxWidth().semantics {
@@ -233,9 +168,9 @@ private fun HostCard(host: Host, onOpen: () -> Unit, onEdit: () -> Unit, onRemov
             leadingContent = { Icon(MoteIcons.Desktop, contentDescription = null) },
             trailingContent = {
                 Row {
-                    val edit = stringResource(R.string.edit_named_host, host.name)
+                    val edit = stringResource(Res.string.edit_named_host, host.name)
                     Tip(edit) { IconButton(onClick = onEdit) { Icon(MoteIcons.Edit, contentDescription = edit) } }
-                    val remove = stringResource(R.string.remove_named_host, host.name)
+                    val remove = stringResource(Res.string.remove_named_host, host.name)
                     Tip(remove) { IconButton(onClick = onRemove) { Icon(MoteIcons.Delete, contentDescription = remove) } }
                 }
             },
@@ -249,12 +184,12 @@ private fun EmptyState(modifier: Modifier = Modifier) {
     Column(modifier.padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         Icon(MoteIcons.Desktop, contentDescription = null, modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.primary)
         Text(
-            stringResource(R.string.empty_title),
+            stringResource(Res.string.empty_title),
             style = MaterialTheme.typography.headlineSmall,
             modifier = Modifier.padding(top = 24.dp),
         )
         Text(
-            stringResource(R.string.empty_body),
+            stringResource(Res.string.empty_body),
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -273,8 +208,8 @@ private fun HostDialog(host: Host?, others: List<Host>, onDismiss: () -> Unit, o
     val duplicate = others.firstOrNull { it.address == normalized && it.id != host?.id }
     val addressError = when {
         address.isBlank() -> null
-        normalized == null -> stringResource(R.string.error_address)
-        duplicate != null -> stringResource(R.string.error_duplicate, duplicate.name)
+        normalized == null -> stringResource(Res.string.error_address)
+        duplicate != null -> stringResource(Res.string.error_duplicate, duplicate.name)
         else -> null
     }
     val result = if (duplicate == null) {
@@ -287,13 +222,13 @@ private fun HostDialog(host: Host?, others: List<Host>, onDismiss: () -> Unit, o
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(if (host == null) R.string.add_host else R.string.edit_host)) },
+        title = { Text(if (host == null) stringResource(Res.string.add_host) else stringResource(Res.string.edit_host)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text(stringResource(R.string.field_name)) },
+                    label = { Text(stringResource(Res.string.field_name)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                     modifier = Modifier.fillMaxWidth().focusRequester(first),
@@ -301,8 +236,8 @@ private fun HostDialog(host: Host?, others: List<Host>, onDismiss: () -> Unit, o
                 OutlinedTextField(
                     value = address,
                     onValueChange = { address = it },
-                    label = { Text(stringResource(R.string.field_address)) },
-                    supportingText = { Text(addressError ?: stringResource(R.string.field_address_hint)) },
+                    label = { Text(stringResource(Res.string.field_address)) },
+                    supportingText = { Text(addressError ?: stringResource(Res.string.field_address_hint)) },
                     isError = addressError != null,
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
@@ -311,8 +246,8 @@ private fun HostDialog(host: Host?, others: List<Host>, onDismiss: () -> Unit, o
                 OutlinedTextField(
                     value = pin,
                     onValueChange = { typed -> pin = typed.filter { it in '0'..'9' } },
-                    label = { Text(stringResource(R.string.field_pin)) },
-                    supportingText = { Text(stringResource(R.string.field_pin_hint)) },
+                    label = { Text(stringResource(Res.string.field_pin)) },
+                    supportingText = { Text(stringResource(Res.string.field_pin_hint)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { result?.let(onSave) }),
@@ -321,8 +256,8 @@ private fun HostDialog(host: Host?, others: List<Host>, onDismiss: () -> Unit, o
             }
         },
         confirmButton = {
-            TextButton(onClick = { result?.let(onSave) }, enabled = result != null) { Text(stringResource(R.string.save)) }
+            TextButton(onClick = { result?.let(onSave) }, enabled = result != null) { Text(stringResource(Res.string.save)) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(Res.string.cancel)) } },
     )
 }

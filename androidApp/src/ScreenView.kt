@@ -17,7 +17,8 @@ import android.view.inputmethod.InputConnection
 
 /** Draws host frames letterboxed and turns pointer and on-screen keyboard input into host messages. */
 class ScreenView(context: Context) : SurfaceView(context), SurfaceHolder.Callback {
-    var link: Link? = null
+    var session: Session? = null
+    private val link get() = session?.link
     private val lock = Any()
     private var ready = false
     private val picture = RectF()

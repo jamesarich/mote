@@ -1,0 +1,4 @@
+# Applied by every module that uses Compose.
+settings:
+  compose:
+    version: 1.12.2

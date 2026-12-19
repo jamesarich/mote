@@ -1,0 +1,24 @@
+product:
+  type: kmp/lib
+  platforms: [jvm, android]
+
+apply:
+  - //common.module-template.yaml
+
+dependencies:
+  - //protocol: exported
+  - $compose.runtime: exported
+  - $compose.foundation: exported
+  - $compose.ui: exported
+  - $libs.compose.material3: exported
+  - $libs.compose.resources: exported
+
+settings:
+  compose:
+    enabled: true
+    resources:
+      exposedAccessors: true
+      packageName: dev.mote.resources
+  android:
+    namespace: dev.mote.shared
+    minSdk: 26

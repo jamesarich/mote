@@ -28,7 +28,7 @@ This installs and starts a systemd user service and prints the address and PIN; 
 
 ```sh
 ./kotlin build
-adb install -r -g build/tasks/_app_buildAndroidDebug/gradle-project-debug.apk
+adb install -r -g build/tasks/_androidApp_buildAndroidDebug/gradle-project-debug.apk
 adb shell am start -n dev.mote.client/.MainActivity -e host <ip> -e pin <pin> -e name <name>
 ```
 

@@ -1,8 +1,8 @@
 package dev.mote.client
 
-import android.content.Context
 import dev.mote.protocol.DEFAULT_PORT
-import java.util.UUID
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
 
 /** A saved host. [id] stays the same when its name, address or PIN is edited. */
 data class Host(val id: String, val name: String, val address: String, val pin: String) {
@@ -31,7 +31,8 @@ data class Host(val id: String, val name: String, val address: String, val pin: 
         }
 
         /** A host from typed text, or null when the address or PIN is not usable. */
-        fun of(name: CharSequence, address: CharSequence, pin: CharSequence, id: String = UUID.randomUUID().toString()): Host? {
+        @OptIn(ExperimentalUuidApi::class)
+        fun of(name: CharSequence, address: CharSequence, pin: CharSequence, id: String = Uuid.random().toString()): Host? {
             val where = normalize(address) ?: return null
             val code = clean(pin).ifEmpty { return null }
             return Host(id, clean(name).ifEmpty { where }, where, code)
@@ -39,12 +40,21 @@ data class Host(val id: String, val name: String, val address: String, val pin: 
     }
 }
 
-/** Saved hosts, one per line as id, name, address and PIN separated by tabs. */
-object Hosts {
-    private fun prefs(context: Context) = context.getSharedPreferences("hosts", Context.MODE_PRIVATE)
+/** A small key-value store each platform provides. */
+interface Settings {
+    fun getString(key: String): String?
 
-    fun load(context: Context): List<Host> =
-        prefs(context).getString("list", "").orEmpty().lines().mapNotNull { line ->
+    fun putString(key: String, value: String)
+
+    fun getBoolean(key: String, default: Boolean): Boolean = getString(key)?.toBooleanStrictOrNull() ?: default
+
+    fun putBoolean(key: String, value: Boolean) = putString(key, value.toString())
+}
+
+/** Saved hosts, one per line as id, name, address and PIN separated by tabs. */
+class Hosts(private val settings: Settings) {
+    fun load(): List<Host> =
+        settings.getString(KEY).orEmpty().lines().mapNotNull { line ->
             val parts = line.split('\t')
             when (parts.size) {
                 4 -> Host(parts[0], parts[1], parts[2], parts[3])
@@ -54,20 +64,30 @@ object Hosts {
             }
         }
 
-    private fun save(context: Context, hosts: List<Host>) {
-        val text = hosts.joinToString("\n") { "${it.id}\t${it.name}\t${it.address}\t${it.pin}" }
-        prefs(context).edit().putString("list", text).apply()
-    }
+    private fun save(hosts: List<Host>) =
+        settings.putString(KEY, hosts.joinToString("\n") { "${it.id}\t${it.name}\t${it.address}\t${it.pin}" })
 
-    fun find(context: Context, id: String): Host? = load(context).firstOrNull { it.id == id }
+    fun find(id: String): Host? = load().firstOrNull { it.id == id }
 
     /** Saves [host] over the one with its id, or at [index] (the end by default) when it is new. */
-    fun put(context: Context, host: Host, index: Int = Int.MAX_VALUE) {
-        val current = load(context).toMutableList()
+    fun put(host: Host, index: Int = Int.MAX_VALUE) {
+        val current = load().toMutableList()
         val at = current.indexOfFirst { it.id == host.id }
         if (at >= 0) current[at] = host else current.add(index.coerceIn(0, current.size), host)
-        save(context, current)
+        save(current)
     }
 
-    fun remove(context: Context, id: String) = save(context, load(context).filter { it.id != id })
+    /** Saves a host given from outside the UI, over the saved one with the same address if there is one. */
+    fun putByAddress(name: String?, address: String, pin: String): Host? {
+        val where = Host.normalize(address) ?: return null
+        val known = load().firstOrNull { it.address == where }
+        val made = Host.of(name ?: known?.name ?: where, where, pin) ?: return null
+        return (if (known == null) made else made.copy(id = known.id)).also { put(it) }
+    }
+
+    fun remove(id: String) = save(load().filter { it.id != id })
+
+    private companion object {
+        const val KEY = "list"
+    }
 }

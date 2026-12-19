@@ -1,7 +1,5 @@
 package dev.mote.client
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import dev.mote.protocol.Msg
 import dev.mote.protocol.Pointer
 import dev.mote.protocol.Wire
@@ -29,13 +27,16 @@ class Toggles {
     @Volatile var clipboard = true
 }
 
-/** One connection to a host: a reader thread that decodes frames and a writer thread for input. See PROTOCOL.md. */
+/**
+ * One connection to a host: a reader thread that hands over frames and a writer thread for input. See PROTOCOL.md.
+ * [onFrame] gets a JPEG as a buffer and its length, and must be done with the buffer when it returns.
+ */
 class Link(
     private val host: String,
     private val port: Int,
     private val pin: String,
     private val toggles: Toggles,
-    private val onFrame: (Bitmap) -> Bitmap?,
+    private val onFrame: (ByteArray, Int) -> Unit,
     private val onClipboard: (String) -> Unit,
     private val onConnected: () -> Unit,
     private val onClosed: (Failure) -> Unit,
@@ -73,7 +74,6 @@ class Link(
 
     private fun read(): Failure {
         val input = DataInputStream(socket.getInputStream().buffered(1 shl 16))
-        val options = BitmapFactory.Options().apply { inMutable = true }
         var buffer = ByteArray(1 shl 18)
         while (true) {
             val type = input.readUnsignedByte()
@@ -88,16 +88,7 @@ class Link(
                 }
                 Msg.DENIED -> return Failure.WrongPin
                 Msg.CLIP -> onClipboard(String(buffer, 0, length))
-                Msg.FRAME -> {
-                    val bitmap = try {
-                        BitmapFactory.decodeByteArray(buffer, 0, length, options)
-                    } catch (_: IllegalArgumentException) {
-                        options.inBitmap = null
-                        BitmapFactory.decodeByteArray(buffer, 0, length, options)
-                    } ?: continue
-                    // The view keeps this frame for redraws and hands back the one before it to decode into.
-                    options.inBitmap = onFrame(bitmap)
-                }
+                Msg.FRAME -> onFrame(buffer, length)
             }
         }
     }

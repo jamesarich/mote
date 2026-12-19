@@ -1,16 +1,14 @@
 product: android/app
 
+apply:
+  - //common.module-template.yaml
+
 dependencies:
-  - //protocol
-  - $compose.foundation
-  - $compose.ui
-  - $libs.compose.material3
+  - //shared
   - $libs.androidx.activity.compose
 
 settings:
-  compose:
-    enabled: true
-    version: 1.12.2
+  compose: enabled
   android:
     applicationId: dev.mote.client
     namespace: dev.mote.client

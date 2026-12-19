@@ -1,0 +1,15 @@
+product: jvm/app
+
+apply:
+  - //common.module-template.yaml
+
+dependencies:
+  - //shared
+  - $compose.desktop.currentOs
+
+settings:
+  compose: enabled
+  jvm:
+    jdk:
+      distributions: [jetbrains]
+    mainClass: dev.mote.client.MainKt

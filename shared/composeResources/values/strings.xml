@@ -23,7 +23,7 @@
     <string name="empty_body">Run Mote on a Mac or a GNOME desktop, then add it here with the address and PIN it shows.</string>
 
     <string name="connecting_to">Connecting to %1$s</string>
-    <string name="unreachable_title">Can\'t reach %1$s</string>
+    <string name="unreachable_title">Can't reach %1$s</string>
     <string name="unreachable_body">Check that Mote is running there, that the address %1$s is right, and that this device is on the same network.</string>
     <string name="dropped_title">Lost the connection to %1$s</string>
     <string name="dropped_body">The host closed the connection or the network dropped.</string>
