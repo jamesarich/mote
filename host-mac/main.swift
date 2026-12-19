@@ -239,6 +239,7 @@ actor Capture {
             } else {
                 try? await stream?.stopCapture()
                 stream = nil
+                log("capture stopped")
             }
         }
         busy = false

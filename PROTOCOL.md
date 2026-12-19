@@ -27,7 +27,7 @@ Numbers in payloads are big-endian. A host closes a connection that sends a payl
 | 16 | frame | One JPEG of the whole display. |
 | 17 | ok | Empty. The PIN was accepted. |
 | 18 | denied | Empty. Sent one second after a wrong PIN, then the host closes. |
-| 19 | clip | UTF-8 host clipboard, sent when clipboard is enabled and whenever it changes. |
+| 19 | clip | UTF-8 host clipboard, sent whenever it changes, and on enable when the host knows it. The GNOME host only learns of a clipboard that changes during the session. |
 
 ## Host rules
 

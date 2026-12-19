@@ -32,7 +32,7 @@ adb install -r -g build/tasks/_app_buildAndroidDebug/gradle-project-debug.apk
 adb shell am start -n dev.mote.client/.MainActivity -e host <ip> -e pin <pin> -e name <name>
 ```
 
-The launcher is the host list: add a host by name, address and PIN, then tap it to open its panel. The `am start` extras save a host and open it without typing in the headset.
+The launcher is the host list: add a host by name, address and PIN, then tap it to open its panel. In a debug build the `am start` extras save a host and open it without typing in the headset.
 
 In a session, Menu in the corner holds:
 
