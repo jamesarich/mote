@@ -5,10 +5,14 @@ Wire format: ../PROTOCOL.md. Run `mote.py pin` to print the address and PIN.
 """
 
 import collections
+import hashlib
+import hmac
 import os
 import secrets
 import socket
+import ssl
 import struct
+import subprocess
 import sys
 import threading
 import time
@@ -138,6 +142,53 @@ def load_pin():
     with open(os.open(PIN_PATH, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
         f.write(pin + "\n")
     return pin
+
+
+def load_identity():
+    """The TLS context for clients and the certificate's fingerprint, making the key and certificate on first use."""
+    folder = os.path.dirname(PIN_PATH)
+    key, cert = os.path.join(folder, "key.pem"), os.path.join(folder, "cert.pem")
+    if not (os.path.exists(key) and os.path.exists(cert)):
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        old = os.umask(0o077)
+        try:
+            subprocess.run(
+                ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "36500", "-subj", "/CN=Mote host",
+                 "-keyout", key, "-out", cert],
+                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        finally:
+            os.umask(old)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_3
+    context.load_cert_chain(cert, key)
+    with open(cert) as f:
+        return context, hashlib.sha256(ssl.PEM_cert_to_DER_cert(f.read())).digest()
+
+
+def pairing_code(pin, fingerprint):
+    check = int.from_bytes(hmac.new(pin.encode(), fingerprint, hashlib.sha256).digest()[:4], "big") % 10000
+    return f"{pin}{check:04d}"
+
+
+def advertise():
+    """Publishes _mote._tcp through Avahi; the returned connection keeps it published."""
+    avahi = "org.freedesktop.Avahi"
+    try:
+        bus = Gio.bus_get_sync(Gio.BusType.SYSTEM)
+
+        def call(path, interface, method, args=None, reply=None):
+            return bus.call_sync(avahi, path, interface, method, args, reply, Gio.DBusCallFlags.NONE, 5000, None)
+
+        name = call("/", avahi + ".Server", "GetHostName", None, GLib.VariantType("(s)")).unpack()[0]
+        group = call("/", avahi + ".Server", "EntryGroupNew", None, GLib.VariantType("(o)")).unpack()[0]
+        service = GLib.Variant("(iiussssqaay)", (-1, -1, 0, name, "_mote._tcp", "", "", PORT, []))
+        call(group, avahi + ".EntryGroup", "AddService", service)
+        call(group, avahi + ".EntryGroup", "Commit")
+        log(f"advertising as {name}")
+        return bus
+    except GLib.Error as e:
+        log(f"not advertising, clients need the address: {e.message}")
+        return None
 
 
 def lan_address():
@@ -625,8 +676,9 @@ def text_of(body):
 
 
 class Server:
-    def __init__(self, pin):
+    def __init__(self, pin, tls):
         self.pin = pin.encode()
+        self.tls = tls
         self.lock = threading.Lock()
         self.clients = set()
         self.failures = 0
@@ -687,6 +739,8 @@ class Server:
         joined = False
         try:
             c.deadline = time.monotonic() + 5
+            c.sock.settimeout(5)
+            c.sock = self.tls.wrap_socket(c.sock, server_side=True)
             kind, body = c.read()
             if kind != HELLO:
                 return
@@ -711,7 +765,7 @@ class Server:
             while True:
                 self.handle(c, *c.read())
         except (OSError, EOFError, struct.error, Malformed):
-            pass
+            pass  # ssl.SSLError is an OSError
         finally:
             c.close()
             if joined:
@@ -899,12 +953,14 @@ class Server:
 
 def main():
     pin = load_pin()
+    tls, fingerprint = load_identity()
     if sys.argv[1:] == ["pin"]:
-        print(f"{lan_address()}:{PORT}  PIN {pin}")
+        print(f"{lan_address()}:{PORT}  pairing code {pairing_code(pin, fingerprint)}")
         return
     Gst.init(None)
     probe_encoders()
-    server = Server(pin)
+    server = Server(pin, tls)
+    published = advertise()  # noqa: F841
     threading.Thread(target=server.listen, daemon=True).start()
     GLib.MainLoop().run()
 

@@ -205,10 +205,10 @@ private fun EmptyState(modifier: Modifier = Modifier) {
 private fun HostDialog(host: Host?, others: List<Host>, onDismiss: () -> Unit, onSave: (Host) -> Unit) {
     val nameField = rememberTextFieldState(host?.name.orEmpty())
     val addressField = rememberTextFieldState(host?.address.orEmpty())
-    val pinField = rememberTextFieldState(host?.pin.orEmpty())
+    val codeField = rememberTextFieldState(host?.code.orEmpty())
     val name = nameField.text.toString()
     val address = addressField.text.toString()
-    val pin = pinField.text.toString()
+    val code = codeField.text.toString()
     val normalized = Host.normalize(address)
     val duplicate = others.firstOrNull { it.address == normalized && it.id != host?.id }
     val addressError = when {
@@ -218,7 +218,7 @@ private fun HostDialog(host: Host?, others: List<Host>, onDismiss: () -> Unit, o
         else -> null
     }
     val result = if (duplicate == null) {
-        if (host == null) Host.of(name, address, pin) else Host.of(name, address, pin, host.id)
+        if (host == null) Host.of(name, address, code) else Host.of(name, address, code, host.id)
     } else {
         null
     }
@@ -252,10 +252,10 @@ private fun HostDialog(host: Host?, others: List<Host>, onDismiss: () -> Unit, o
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
-                    state = pinField,
-                    inputTransformation = { if (!asCharSequence().all { it in '0'..'9' }) revertAllChanges() },
-                    label = { Text(stringResource(Res.string.field_pin)) },
-                    supportingText = { Text(stringResource(Res.string.field_pin_hint)) },
+                    state = codeField,
+                    inputTransformation = { if (!asCharSequence().all { it in '0'..'9' || it == ' ' }) revertAllChanges() },
+                    label = { Text(stringResource(Res.string.field_code)) },
+                    supportingText = { Text(stringResource(Res.string.field_code_hint)) },
                     lineLimits = TextFieldLineLimits.SingleLine,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
                     onKeyboardAction = { result?.let(onSave) },

@@ -7,22 +7,69 @@ import dev.mote.protocol.HostMessage
 import dev.mote.protocol.Keys
 import dev.mote.protocol.MAX_CLIENT_PAYLOAD
 import dev.mote.protocol.Msg
+import dev.mote.protocol.Pairing
 import dev.mote.protocol.Pointer
 import dev.mote.protocol.Wire
+import java.io.IOException
+import java.net.Socket
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 // Timings and message layouts are taken from PROTOCOL.md; the servers here run with short deadlines.
 class HostServerTest {
     private fun frame(vararg data: Int, keyframe: Boolean = true) =
         EncodedFrame(keyframe, 1000, ByteArray(data.size) { data[it].toByte() })
+
+    // PROTOCOL.md, Channel: every connection is TLS 1.3 from its first byte, and there is no unencrypted form.
+    @Test
+    fun anUnencryptedHelloIsNotAccepted() = realTest {
+        val screen = FakeScreen()
+        withServer(screen = screen) { port ->
+            val first = withContext(Dispatchers.IO) {
+                Socket("127.0.0.1", port).use { socket ->
+                    socket.soTimeout = 3000
+                    socket.getOutputStream().write(Wire.hello(PIN))
+                    socket.getOutputStream().flush()
+                    try {
+                        socket.getInputStream().read()
+                    } catch (_: IOException) {
+                        -1
+                    }
+                }
+            }
+            assertNotEquals(Msg.OK, first)
+            assertEquals(0, screen.requests.size)
+        }
+    }
+
+    @Test
+    fun tls12IsRefused() = realTest {
+        withServer { port ->
+            assertFailsWith<IOException> { TestClient.connect(port, protocol = "TLSv1.2") }
+        }
+    }
+
+    // PROTOCOL.md, Channel: the fingerprint is the SHA-256 of the certificate in DER.
+    @Test
+    fun theOfferedCertificateHasTheIdentitysFingerprint() = realTest {
+        withServer { port ->
+            val client = TestClient.connect(port)
+            assertContentEquals(testIdentity.fingerprint, Pairing.fingerprint(client.certificate))
+            client.close()
+        }
+    }
 
     @Test
     fun silentConnectionIsClosedAtTheHelloDeadline() = realTest {

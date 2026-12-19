@@ -46,12 +46,22 @@ fun App() {
             )
         }
     } else {
-        MoteTheme(dark = true) { SessionScreen(open, toggles, onHostList = { openId = null }) }
+        MoteTheme(dark = true) {
+            SessionScreen(
+                open,
+                toggles,
+                onPaired = { hostId, fingerprint ->
+                    store.paired(hostId, fingerprint)
+                    reload()
+                },
+                onHostList = { openId = null },
+            )
+        }
     }
 }
 
 @Composable
-private fun SessionScreen(host: Host, settings: Settings, onHostList: () -> Unit) {
+private fun SessionScreen(host: Host, settings: Settings, onPaired: (String, String) -> Unit, onHostList: () -> Unit) {
     val sink = remember { JpegSink() }
     val session = remember {
         Session(
@@ -60,6 +70,7 @@ private fun SessionScreen(host: Host, settings: Settings, onHostList: () -> Unit
             uiContext = Dispatchers.Main,
             video = { sink },
             capabilities = Capabilities(wantCursor = true),
+            onPaired = onPaired,
         )
     }
     var keyboardRequests by remember { mutableStateOf(0) }
@@ -71,7 +82,7 @@ private fun SessionScreen(host: Host, settings: Settings, onHostList: () -> Unit
         }
     }
     // Reconnects when the host is edited: a corrected PIN or a new address.
-    LaunchedEffect(host.address, host.pin) { session.connect(host) }
+    LaunchedEffect(host.address, host.code) { session.connect(host) }
     val focused = LocalWindowInfo.current.isWindowFocused
     LaunchedEffect(focused) { session.focusChanged(focused) }
 

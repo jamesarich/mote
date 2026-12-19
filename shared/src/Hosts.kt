@@ -1,11 +1,15 @@
 package dev.mote.client
 
 import dev.mote.protocol.DEFAULT_PORT
+import dev.mote.protocol.Pairing
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 
-/** A saved host. [id] stays the same when its name, address or PIN is edited. */
-data class Host(val id: String, val name: String, val address: String, val pin: String) {
+/**
+ * A saved host. [id] stays the same when its name, address or pairing code is edited. [fingerprint] is the host's
+ * certificate fingerprint in hex once the client has paired with it, and empty before.
+ */
+data class Host(val id: String, val name: String, val address: String, val code: String, val fingerprint: String = "") {
     val hostName: String get() = split(address).first
     val port: Int get() = split(address).second ?: DEFAULT_PORT
 
@@ -30,12 +34,14 @@ data class Host(val id: String, val name: String, val address: String, val pin: 
             return if (port == DEFAULT_PORT) name else text
         }
 
-        /** A host from typed text, or null when the address or PIN is not usable. */
+        /** A host from typed text, or null when the address or pairing code is not usable. */
         @OptIn(ExperimentalUuidApi::class)
-        fun of(name: CharSequence, address: CharSequence, pin: CharSequence, id: String = Uuid.random().toString()): Host? {
+        fun of(name: CharSequence, address: CharSequence, code: CharSequence, id: String = Uuid.random().toString()): Host? {
             val where = normalize(address) ?: return null
-            val code = clean(pin).ifEmpty { return null }
-            return Host(id, clean(name).ifEmpty { where }, where, code)
+            // A host shows its code in two groups.
+            val typed = clean(code).filterNot { it == ' ' || it == '-' }
+            if (typed.length <= Pairing.CHECK_DIGITS) return null
+            return Host(id, clean(name).ifEmpty { where }, where, typed)
         }
     }
 }
@@ -51,33 +57,48 @@ interface Settings {
     fun putBoolean(key: String, value: Boolean) = putString(key, value.toString())
 }
 
-/** Saved hosts, one per line as id, name, address and PIN separated by tabs. */
+/** Saved hosts, one per line as id, name, address, pairing code and fingerprint separated by tabs. */
 class Hosts(private val settings: Settings) {
     fun load(): List<Host> =
         settings.getString(KEY).orEmpty().lines().mapNotNull { line ->
             val parts = line.split('\t')
-            if (parts.size == 4) Host(parts[0], parts[1], parts[2], parts[3]) else null
+            if (parts.size == 5) Host(parts[0], parts[1], parts[2], parts[3], parts[4]) else null
         }
 
     private fun save(hosts: List<Host>) =
-        settings.putString(KEY, hosts.joinToString("\n") { "${it.id}\t${it.name}\t${it.address}\t${it.pin}" })
+        settings.putString(KEY, hosts.joinToString("\n") { "${it.id}\t${it.name}\t${it.address}\t${it.code}\t${it.fingerprint}" })
 
     fun find(id: String): Host? = load().firstOrNull { it.id == id }
 
-    /** Saves [host] over the one with its id, or at [index] (the end by default) when it is new. */
+    /**
+     * Saves [host] over the one with its id, or at [index] (the end by default) when it is new. A host that is
+     * edited stays paired only while its address and pairing code stay the same.
+     */
     fun put(host: Host, index: Int = Int.MAX_VALUE) {
         val current = load().toMutableList()
         val at = current.indexOfFirst { it.id == host.id }
-        if (at >= 0) current[at] = host else current.add(index.coerceIn(0, current.size), host)
+        if (at < 0) {
+            current.add(index.coerceIn(0, current.size), host)
+        } else {
+            val old = current[at]
+            val same = old.address == host.address && old.code == host.code
+            current[at] = if (same && host.fingerprint.isEmpty()) host.copy(fingerprint = old.fingerprint) else host
+        }
         save(current)
     }
 
     /** Saves a host given from outside the UI, over the saved one with the same address if there is one. */
-    fun putByAddress(name: String?, address: String, pin: String): Host? {
+    fun putByAddress(name: String?, address: String, code: String): Host? {
         val where = Host.normalize(address) ?: return null
         val known = load().firstOrNull { it.address == where }
-        val made = Host.of(name ?: known?.name ?: where, where, pin) ?: return null
+        val made = Host.of(name ?: known?.name ?: where, where, code) ?: return null
         return (if (known == null) made else made.copy(id = known.id)).also { put(it) }
+    }
+
+    /** Keeps the [fingerprint] of the host with [id] after a pairing. */
+    fun paired(id: String, fingerprint: String) {
+        val host = find(id) ?: return
+        if (host.fingerprint != fingerprint) save(load().map { if (it.id == id) it.copy(fingerprint = fingerprint) else it })
     }
 
     fun remove(id: String) = save(load().filter { it.id != id })

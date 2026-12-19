@@ -12,22 +12,17 @@ import dev.mote.protocol.MAX_PIN_BYTES
 import dev.mote.protocol.Msg
 import dev.mote.protocol.Pointer
 import dev.mote.protocol.Wire
-import io.ktor.network.selector.Selectable
-import io.ktor.network.selector.SelectorManager
-import io.ktor.network.sockets.ServerSocket
-import io.ktor.network.sockets.Socket
-import io.ktor.network.sockets.aSocket
-import io.ktor.network.sockets.openReadChannel
-import io.ktor.network.sockets.openWriteChannel
-import io.ktor.network.sockets.port
-import io.ktor.utils.io.ByteReadChannel
-import io.ktor.utils.io.ByteWriteChannel
-import io.ktor.utils.io.readFully
-import io.ktor.utils.io.writeFully
 import jdk.net.ExtendedSocketOptions
-import java.net.StandardSocketOptions
-import java.nio.channels.SocketChannel
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.DataInputStream
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
 import java.security.MessageDigest
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
@@ -36,6 +31,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.nonCancellable
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
@@ -50,7 +46,6 @@ import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 
 private const val HELLO_MAX_BYTES = 6 + MAX_CODECS + MAX_PIN_BYTES
 private const val MAX_SCROLL_NOTCHES = 100f
@@ -58,6 +53,26 @@ private const val MAX_DISPLAY_NAME_CHARS = 80
 private const val KEEPALIVE_IDLE_SECONDS = 10
 private const val KEEPALIVE_INTERVAL_SECONDS = 5
 private const val KEEPALIVE_COUNT = 3
+private const val STREAM_BUFFER_BYTES = 1 shl 16
+
+/** One client's TLS connection. Its calls block, and only closing [socket] ends one that is waiting. */
+private class Connection(private val socket: Socket, tls: SSLSocket) {
+    private val input = DataInputStream(BufferedInputStream(tls.inputStream, STREAM_BUFFER_BYTES))
+    private val output = BufferedOutputStream(tls.outputStream, STREAM_BUFFER_BYTES)
+
+    fun readFully(into: ByteArray, length: Int = into.size) = input.readFully(into, 0, length)
+
+    fun write(bytes: ByteArray) = output.write(bytes)
+
+    fun flush() = output.flush()
+
+    fun close() {
+        try {
+            socket.close()
+        } catch (_: IOException) {
+        }
+    }
+}
 
 private class Group(val request: CaptureRequest) {
     val clients = CopyOnWriteArrayList<Client>()
@@ -67,7 +82,7 @@ private class Group(val request: CaptureRequest) {
 }
 
 private class Client(
-    val socket: Socket,
+    val connection: Connection,
     val job: Job,
     val codec: Int,
     val maxWidth: Int,
@@ -87,7 +102,7 @@ private class Client(
 
     fun close() {
         job.cancel()
-        socket.close()
+        connection.close()
     }
 }
 
@@ -97,6 +112,7 @@ private class Client(
  */
 class HostServer(
     pin: String,
+    private val tls: SSLContext,
     private val screen: ScreenSource,
     private val displays: DisplayList,
     private val input: InputSink,
@@ -118,47 +134,88 @@ class HostServer(
 
     /** Listens on [host]:[port] until canceled; [onBound] gets the port actually bound. */
     suspend fun run(host: String, port: Int, onBound: (Int) -> Unit = {}) {
-        val selector = SelectorManager(Dispatchers.Default)
-        var server: ServerSocket? = null
+        val server = withContext(Dispatchers.IO) {
+            ServerSocket().apply {
+                reuseAddress = true
+                bind(InetSocketAddress(host, port))
+            }
+        }
         try {
-            val bound = aSocket(selector).tcp().bind(hostname = host, port = port) { reuseAddress = true }
-            server = bound
-            onBound(bound.port)
+            onBound(server.localPort)
             supervisorScope {
                 val scope = this
+                // accept blocks, and only closing the socket ends it.
+                launch {
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        server.close()
+                    }
+                }
                 while (true) {
-                    val socket = bound.accept()
-                    enableKeepAlive(socket)
+                    val socket = try {
+                        withContext(Dispatchers.IO) { server.accept() }
+                    } catch (e: IOException) {
+                        // The close above ends a waiting accept with an error.
+                        currentCoroutineContext().ensureActive()
+                        throw e
+                    }
                     launch { serve(scope, socket) }
                 }
             }
         } finally {
-            server?.close()
-            selector.close()
+            server.close()
         }
     }
 
-    private fun enableKeepAlive(socket: Socket) {
+    private fun secure(socket: Socket): Connection {
+        socket.tcpNoDelay = true
+        socket.keepAlive = true
         try {
-            val channel = (socket as Selectable).channel as SocketChannel
-            channel.setOption(StandardSocketOptions.SO_KEEPALIVE, true)
-            if (channel.supportedOptions().contains(ExtendedSocketOptions.TCP_KEEPIDLE)) {
-                channel.setOption(ExtendedSocketOptions.TCP_KEEPIDLE, KEEPALIVE_IDLE_SECONDS)
-                channel.setOption(ExtendedSocketOptions.TCP_KEEPINTERVAL, KEEPALIVE_INTERVAL_SECONDS)
-                channel.setOption(ExtendedSocketOptions.TCP_KEEPCOUNT, KEEPALIVE_COUNT)
+            if (socket.supportedOptions().contains(ExtendedSocketOptions.TCP_KEEPIDLE)) {
+                socket.setOption(ExtendedSocketOptions.TCP_KEEPIDLE, KEEPALIVE_IDLE_SECONDS)
+                socket.setOption(ExtendedSocketOptions.TCP_KEEPINTERVAL, KEEPALIVE_INTERVAL_SECONDS)
+                socket.setOption(ExtendedSocketOptions.TCP_KEEPCOUNT, KEEPALIVE_COUNT)
             }
         } catch (e: Exception) {
             log("keepalive unavailable: ${e.message}")
         }
+        val secured = tls.socketFactory.createSocket(socket, null, socket.port, true) as SSLSocket
+        secured.useClientMode = false
+        secured.enabledProtocols = arrayOf("TLSv1.3")
+        secured.startHandshake()
+        return Connection(socket, secured)
     }
 
     private suspend fun serve(scope: CoroutineScope, socket: Socket) {
         val job = currentCoroutineContext().job
         try {
-            val input = socket.openReadChannel()
-            val output = socket.openWriteChannel(autoFlush = false)
-            val hello = authenticate(input, output) ?: return
-            session(scope, socket, job, hello, input, output)
+            coroutineScope {
+                // Reads and writes block, and only closing the socket ends them: on cancellation, and at the hello deadline.
+                val guard = launch {
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        socket.close()
+                    }
+                }
+                val deadline = launch {
+                    delay(config.helloDeadlineMillis)
+                    socket.close()
+                }
+                try {
+                    val connection = withContext(Dispatchers.IO) { secure(socket) }
+                    val hello = try {
+                        withContext(Dispatchers.IO) { readHello(connection) }
+                    } finally {
+                        deadline.cancel()
+                    }
+                    if (hello != null && authenticate(hello, connection)) session(scope, connection, job, hello)
+                } finally {
+                    deadline.cancel()
+                    guard.cancel()
+                }
+            }
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
             log("connection ended: ${e.message}")
@@ -167,18 +224,19 @@ class HostServer(
         }
     }
 
-    private suspend fun authenticate(input: ByteReadChannel, output: ByteWriteChannel): ClientMessage.Hello? {
-        val hello = withTimeoutOrNull(config.helloDeadlineMillis) { readHello(input) } ?: return null
+    private suspend fun authenticate(hello: ClientMessage.Hello, connection: Connection): Boolean {
         val reserved = reserveAttempt()
         if (reserved && MessageDigest.isEqual(hello.pin.encodeToByteArray(), pin)) {
             attempts.decrementAndGet()
-            return hello
+            return true
         }
         log("wrong PIN or locked out")
         delay(config.deniedDelayMillis)
-        output.writeFully(Wire.denied())
-        output.flush()
-        return null
+        withContext(Dispatchers.IO) {
+            connection.write(Wire.denied())
+            connection.flush()
+        }
+        return false
     }
 
     private fun reserveAttempt(): Boolean {
@@ -189,23 +247,21 @@ class HostServer(
         }
     }
 
-    private suspend fun readHello(input: ByteReadChannel): ClientMessage.Hello? {
+    private fun readHello(connection: Connection): ClientMessage.Hello? {
         val header = ByteArray(HEADER_BYTES)
-        input.readFully(header)
+        connection.readFully(header)
         val length = Wire.payloadLength(header)
         if ((header[0].toInt() and 0xFF) != Msg.HELLO || length !in 0..HELLO_MAX_BYTES) return null
         val payload = ByteArray(length)
-        input.readFully(payload)
+        connection.readFully(payload)
         return Decode.client(Msg.HELLO, payload) as? ClientMessage.Hello
     }
 
     private suspend fun session(
         scope: CoroutineScope,
-        socket: Socket,
+        connection: Connection,
         job: Job,
         hello: ClientMessage.Hello,
-        input: ByteReadChannel,
-        output: ByteWriteChannel,
     ) {
         val codec = hello.codecs.firstOrNull { it == Codec.JPEG || it in screen.codecs } ?: Codec.JPEG
         val list = displays.list().take(MAX_DISPLAYS).map { it.copy(name = it.name.take(MAX_DISPLAY_NAME_CHARS)) }
@@ -215,18 +271,20 @@ class HostServer(
             return
         }
         val source = cursor?.takeIf { hello.wantCursor }
-        val client = Client(socket, job, codec, hello.maxWidth, hello.maxHeight, source != null, first.id)
+        val client = Client(connection, job, codec, hello.maxWidth, hello.maxHeight, source != null, first.id)
         coroutineScope {
-            launch { write(client, output) }
+            launch { write(client) }
             try {
                 client.outbox.control(Wire.ok(codec, source != null))
                 client.outbox.control(Wire.displays(first.id, list))
                 if (source != null) feedCursor(client, source)
                 join(scope, client)
-                read(scope, client, input)
+                read(scope, client)
             } finally {
                 releaseHeld(client)
                 nonCancellable { leave(scope, client) }
+                // A write that is waiting on a stalled client ends only when the socket closes.
+                connection.close()
                 currentCoroutineContext().job.cancelChildren()
                 client.outbox.close()
             }
@@ -255,23 +313,31 @@ class HostServer(
     private fun shapeMessage(shape: CursorImage) =
         Wire.cursorShape(CursorFormat.RGBA, shape.hotX, shape.hotY, shape.width, shape.height, shape.rgba)
 
-    private suspend fun write(client: Client, output: ByteWriteChannel) {
+    private suspend fun write(client: Client) {
         while (true) {
-            for (message in client.outbox.next()) output.writeFully(message)
-            output.flush()
+            val messages = client.outbox.next()
+            withContext(Dispatchers.IO) {
+                for (message in messages) client.connection.write(message)
+                client.connection.flush()
+            }
         }
     }
 
-    private suspend fun read(scope: CoroutineScope, client: Client, input: ByteReadChannel) {
+    private suspend fun read(scope: CoroutineScope, client: Client) {
         val header = ByteArray(HEADER_BYTES)
         var buffer = ByteArray(1 shl 12)
         while (true) {
-            input.readFully(header)
-            val type = header[0].toInt() and 0xFF
-            val length = Wire.payloadLength(header)
+            val length = withContext(Dispatchers.IO) {
+                client.connection.readFully(header)
+                val length = Wire.payloadLength(header)
+                if (length in 0..MAX_CLIENT_PAYLOAD) {
+                    if (buffer.size < length) buffer = ByteArray(length)
+                    client.connection.readFully(buffer, length)
+                }
+                length
+            }
             if (length < 0 || length > MAX_CLIENT_PAYLOAD) return
-            if (buffer.size < length) buffer = ByteArray(length)
-            input.readFully(buffer, 0, length)
+            val type = header[0].toInt() and 0xFF
             val message = Decode.client(type, buffer, length) ?: return
             if (!handle(scope, client, message)) return
         }

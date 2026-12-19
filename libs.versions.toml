@@ -17,3 +17,4 @@ compose-resources = { module = "org.jetbrains.compose.components:components-reso
 compose-material3 = { module = "org.jetbrains.compose.material3:material3", version.ref = "compose-material3" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "androidx-activity-compose" }
 androidx-lifecycle-runtime-compose = { module = "org.jetbrains.androidx.lifecycle:lifecycle-runtime-compose", version.ref = "androidx-lifecycle" }
+jmdns = { module = "org.jmdns:jmdns", version = "3.6.5" }

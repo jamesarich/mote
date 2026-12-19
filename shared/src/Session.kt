@@ -43,6 +43,7 @@ class Session(
     private val video: () -> VideoSink,
     private val capabilities: Capabilities = Capabilities(),
     private val onConnected: () -> Unit = {},
+    private val onPaired: (hostId: String, fingerprint: String) -> Unit = { _, _ -> },
 ) {
     private val scope = CoroutineScope(SupervisorJob() + uiContext)
     private var collecting: Job? = null
@@ -67,7 +68,7 @@ class Session(
     val cursorShape: StateFlow<HostMessage.CursorShape?> = mutableCursorShape.asStateFlow()
     val cursorPosition: StateFlow<HostMessage.CursorPos?> = mutableCursorPosition.asStateFlow()
 
-    // The address and PIN a host refused. A try counts toward the host's lockout, so the same pair is not sent again.
+    // The address and pairing code a host refused. A try counts toward the host's lockout, so the same pair is not sent again.
     private var refused: Pair<String, String>? = null
     private var lastClip: String? = null
     private var focused = false
@@ -78,10 +79,10 @@ class Session(
         toggles.clipboard = clipboardSync
     }
 
-    /** Connects to [host], unless its PIN is the one the host just refused. */
+    /** Connects to [host], unless its pairing code is the one the host just refused. */
     fun connect(host: Host) {
         stop()
-        if (host.address to host.pin == refused) {
+        if (host.address to host.code == refused) {
             phase = Phase.Failed(Failure.WrongPin)
             return
         }
@@ -102,7 +103,7 @@ class Session(
                 if (link === mine) sink.frame(keyframe, ptsMicros, buffer, offset, length)
             }
         }
-        mine = Link(host.hostName, host.port, host.pin, toggles, capabilities, guarded)
+        mine = Link(host.hostName, host.port, host.code, host.fingerprint, toggles, capabilities, guarded)
         link = mine
         collecting = scope.launch {
             launch {
@@ -123,12 +124,13 @@ class Session(
                         // The host's clipboard wins at connect; only later local copies go across.
                         if (focused) lastClip = clipboard.read()
                         phase = Phase.Connected
+                        onPaired(host.id, state.fingerprint)
                         mine.clipboardEnable(toggles.clipboard)
                         onConnected()
                     }
                     is LinkState.Closed -> {
                         link = null
-                        if (state.why == Failure.WrongPin) refused = host.address to host.pin
+                        if (state.why == Failure.WrongPin) refused = host.address to host.code
                         phase = Phase.Failed(state.why)
                     }
                 }

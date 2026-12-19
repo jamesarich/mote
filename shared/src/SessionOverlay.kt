@@ -123,6 +123,9 @@ private fun StatusCard(host: Host, phase: Phase, onReconnect: () -> Unit, onHost
             if (phase is Phase.Failed) {
                 val (title, body) = when (phase.why) {
                     Failure.WrongPin -> stringResource(Res.string.wrong_pin_title, host.name) to stringResource(Res.string.wrong_pin_body)
+                    Failure.WrongCode -> stringResource(Res.string.wrong_code_title, host.name) to stringResource(Res.string.wrong_code_body)
+                    Failure.HostChanged ->
+                        stringResource(Res.string.host_changed_title, host.name) to stringResource(Res.string.host_changed_body)
                     Failure.Unreachable ->
                         stringResource(Res.string.unreachable_title, host.name) to stringResource(Res.string.unreachable_body, host.address)
                     Failure.Dropped -> stringResource(Res.string.dropped_title, host.name) to stringResource(Res.string.dropped_body)
@@ -136,8 +139,8 @@ private fun StatusCard(host: Host, phase: Phase, onReconnect: () -> Unit, onHost
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                 )
-                // A refused PIN is not sent again; the way forward is to correct it.
-                if (phase.why == Failure.WrongPin) {
+                // A refused code is not sent again; the way forward is to correct it.
+                if (phase.why == Failure.WrongPin || phase.why == Failure.WrongCode || phase.why == Failure.HostChanged) {
                     Button(onClick = onHostList) { Text(stringResource(Res.string.open_host_list)) }
                 } else {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {

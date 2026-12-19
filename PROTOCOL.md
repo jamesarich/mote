@@ -1,12 +1,25 @@
 # Mote wire protocol
 
-One TCP connection per session, port 7878 by default. Every message, in both directions, is
+One TLS connection per session, TCP port 7878 by default. Inside it every message, in both directions, is
 
 ```
 type u8 | length u32 big-endian | payload
 ```
 
 Numbers in payloads are big-endian; f32 is IEEE 754 bits. A host closes a connection that sends a payload over 65536 bytes. A client closes a connection that receives one over 16777216 bytes. A message whose payload does not match its layout exactly (wrong length, undefined enum value or flag bit, invalid UTF-8) closes the connection; unknown types do too.
+
+## Channel
+
+- Every connection is TLS 1.3 from its first byte. There is no unencrypted form.
+- A host makes a key and a self-signed certificate once and keeps them. Its fingerprint is the SHA-256 of the certificate in DER. Names and dates in the certificate mean nothing.
+- A host shows a pairing code: its PIN, then 4 check digits. The check digits are the first 4 bytes of HMAC-SHA256(key: the PIN as text, message: the 32-byte fingerprint) read as a big-endian u32, modulo 10000, padded to 4 digits.
+- Pairing: a client that has no fingerprint for the host computes the check digits from the typed PIN and the certificate it was offered. When they differ from the typed ones it closes without sending anything. Otherwise it keeps the fingerprint and sends hello.
+- Afterwards the client closes any connection whose certificate does not have the kept fingerprint, before sending anything.
+- Nothing derived from the PIN is sent outside the TLS connection.
+
+## Discovery
+
+A host advertises the DNS-SD service `_mote._tcp` over mDNS with its port, named after the computer. It carries no TXT records. A client lists what it finds as places to pair with; it trusts nothing from the advertisement.
 
 ## Client to host
 
@@ -70,6 +83,4 @@ Encoder rules for h264 and hevc, for low latency:
 
 ## Not yet specified
 
-- Encryption and pairing.
-- Discovery.
 - UDP transport.

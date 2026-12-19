@@ -59,6 +59,7 @@ class SessionActivity : ComponentActivity() {
                 maxHeight = longSide,
             ),
             onConnected = { screen.requestFocus() },
+            onPaired = hosts::paired,
         )
         screen.session = session
         scope.launch { session.cursorShape.collect { screen.cursor.setShape(it) } }

@@ -9,6 +9,10 @@ if ! /usr/bin/python3 -c 'import gi; gi.require_version("Gst", "1.0"); from gi.r
     echo "  Fedora:         sudo dnf install python3-gobject gstreamer1-plugins-good pipewire-gstreamer" >&2
     exit 1
 fi
+if ! command -v openssl >/dev/null; then
+    echo "Mote needs the openssl command to make its key: sudo apt install openssl (Fedora: sudo dnf install openssl)" >&2
+    exit 1
+fi
 if ! busctl --user status org.gnome.Mutter.RemoteDesktop >/dev/null 2>&1; then
     echo "This host needs a running GNOME session. On X11 or Windows, run: ./kotlin run -m hostApp" >&2
     exit 1

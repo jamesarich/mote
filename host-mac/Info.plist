@@ -15,9 +15,15 @@
     <key>CFBundleVersion</key>
     <string>1</string>
     <key>LSMinimumSystemVersion</key>
-    <string>14.0</string>
+    <string>15.0</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_mote._tcp</string>
+    </array>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Mote lets your other devices find this Mac.</string>
     <key>LSUIElement</key>
     <true/>
 </dict>

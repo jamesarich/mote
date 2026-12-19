@@ -1,5 +1,6 @@
 import AppKit
 import CoreImage
+import CryptoKit
 import Network
 import ScreenCaptureKit
 import VideoToolbox
@@ -650,7 +651,12 @@ final class Server: @unchecked Sendable {
         }
     }
 
-    init(pin: String) { self.pin = pin }
+    private let identity: SecIdentity
+
+    init(pin: String, identity: SecIdentity) {
+        self.pin = pin
+        self.identity = identity
+    }
 
     func start() throws {
         _ = Codec.encodable
@@ -660,9 +666,17 @@ final class Server: @unchecked Sendable {
         tcp.keepaliveIdle = 10
         tcp.keepaliveInterval = 5
         tcp.keepaliveCount = 3
-        let params = NWParameters(tls: nil, tcp: tcp)
+        let tls = NWProtocolTLS.Options()
+        sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv13)
+        sec_protocol_options_set_local_identity(tls.securityProtocolOptions, sec_identity_create(identity)!)
+        let params = NWParameters(tls: tls, tcp: tcp)
         params.allowLocalEndpointReuse = true
         let l = try NWListener(using: params, on: NWEndpoint.Port(rawValue: port)!)
+        l.service = NWListener.Service(type: "_mote._tcp")
+        l.serviceRegistrationUpdateHandler = { [unowned self] change in
+            log("advertising \(change)")
+            if case .add = change { DispatchQueue.main.async { self.onAdvertised?() } }
+        }
         l.newConnectionHandler = { [unowned self] c in self.accept(c) }
         l.stateUpdateHandler = { log("listener \($0)") }
         l.start(queue: q)
@@ -911,6 +925,59 @@ final class Server: @unchecked Sendable {
     }
 }
 
+/// The host's TLS identity and its certificate's SHA-256, making the key and certificate on first use.
+func loadIdentity() -> (SecIdentity, Data)? {
+    let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Mote")
+    let file = folder.appendingPathComponent("identity.p12")
+    if !FileManager.default.fileExists(atPath: file.path) {
+        let work = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: work) }
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try FileManager.default.createDirectory(at: work, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        } catch {
+            log("identity folder: \(error)")
+            return nil
+        }
+        let key = work.appendingPathComponent("key.pem").path, cert = work.appendingPathComponent("cert.pem").path
+        // An RSA key: SecPKCS12Import does not read the EC keys openssl writes.
+        let made = openssl(["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "36500", "-subj", "/CN=Mote host", "-keyout", key, "-out", cert])
+            && openssl(["pkcs12", "-export", "-inkey", key, "-in", cert, "-out", file.path, "-passout", "pass:mote"])
+        guard made else {
+            log("openssl could not make the host key")
+            return nil
+        }
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+    }
+    guard let data = try? Data(contentsOf: file) else { return nil }
+    var items: CFArray?
+    let options: [String: Any] = [kSecImportExportPassphrase as String: "mote", kSecImportToMemoryOnly as String: true]
+    guard SecPKCS12Import(data as CFData, options as CFDictionary, &items) == errSecSuccess,
+          let first = (items as? [[String: Any]])?.first, let item = first[kSecImportItemIdentity as String] else { return nil }
+    let identity = item as! SecIdentity
+    var certificate: SecCertificate?
+    guard SecIdentityCopyCertificate(identity, &certificate) == errSecSuccess, let certificate else { return nil }
+    return (identity, Data(SHA256.hash(data: SecCertificateCopyData(certificate) as Data)))
+}
+
+func openssl(_ arguments: [String]) -> Bool {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/openssl")
+    process.arguments = arguments
+    process.standardOutput = FileHandle.nullDevice
+    process.standardError = FileHandle.nullDevice
+    guard (try? process.run()) != nil else { return false }
+    process.waitUntilExit()
+    return process.terminationStatus == 0
+}
+
+/// The PIN followed by the 4 check digits that tie it to this host's certificate.
+func pairingCode(pin: String, fingerprint: Data) -> String {
+    let mac = HMAC<SHA256>.authenticationCode(for: fingerprint, using: SymmetricKey(data: Data(pin.utf8)))
+    let value = Array(mac).prefix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
+    return pin + String(format: "%04d", value % 10000)
+}
+
 func lanAddress() -> String {
     var best = "?"
     var list: UnsafeMutablePointer<ifaddrs>?
@@ -951,11 +1018,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var item: NSStatusItem!
     private var server: Server!
     private let clientsItem = NSMenuItem(title: "No clients", action: nil, keyEquivalent: "")
+    private let hiddenItem = NSMenuItem(title: "Not discoverable: allow Local Network for Mote", action: nil, keyEquivalent: "")
 
     func applicationDidFinishLaunching(_ note: Notification) {
         let defaults = UserDefaults.standard
         let pin = defaults.string(forKey: "pin") ?? String(format: "%06d", Int.random(in: 0..<1_000_000))
         defaults.set(pin, forKey: "pin")
+        guard let (identity, fingerprint) = loadIdentity() else {
+            log("no host key, quitting")
+            NSApp.terminate(nil)
+            return
+        }
+        let code = pairingCode(pin: pin, fingerprint: fingerprint)
 
         let screen = CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess()
         let prompt = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
@@ -966,15 +1040,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.button?.image = menuIcon()
         let menu = NSMenu()
         menu.addItem(withTitle: "\(lanAddress()):\(port)", action: nil, keyEquivalent: "")
-        menu.addItem(withTitle: "PIN \(pin)", action: nil, keyEquivalent: "")
+        menu.addItem(withTitle: "Pairing code \(code.prefix(6)) \(code.suffix(4))", action: nil, keyEquivalent: "")
         menu.addItem(clientsItem)
+        menu.addItem(hiddenItem)
         if !screen { menu.addItem(withTitle: "Screen Recording not granted", action: nil, keyEquivalent: "") }
         if !control { menu.addItem(withTitle: "Accessibility not granted", action: nil, keyEquivalent: "") }
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Mote", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
 
-        server = Server(pin: pin)
+        server = Server(pin: pin, identity: identity)
+        server.onAdvertised = { [weak self] in self?.hiddenItem.isHidden = true }
         server.onCount = { [weak self] n in
             self?.clientsItem.title = n == 0 ? "No clients" : n == 1 ? "1 client" : "\(n) clients"
         }

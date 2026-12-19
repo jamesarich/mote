@@ -13,4 +13,4 @@ settings:
   android:
     applicationId: dev.mote.client
     namespace: dev.mote.client
-    minSdk: 26
+    minSdk: 29

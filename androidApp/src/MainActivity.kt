@@ -50,14 +50,14 @@ class MainActivity : ComponentActivity() {
         hosts.addAll(store.load())
     }
 
-    // `adb shell am start -n dev.mote.client/.MainActivity -e host <ip> -e pin <pin> [-e name <name>]`
+    // `adb shell am start -n dev.mote.client/.MainActivity -e host <ip> -e code <pairing code> [-e name <name>]`
     // saves a host and opens it, which skips typing in the headset. Debug builds only: the launcher is
     // exported, and no other app should be able to point the headset at a host of its choosing.
     private fun openFromIntent(intent: Intent) {
         if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) return
         val address = intent.getStringExtra("host") ?: return
         intent.removeExtra("host")
-        val host = store.putByAddress(intent.getStringExtra("name"), address, intent.getStringExtra("pin").orEmpty()) ?: return
+        val host = store.putByAddress(intent.getStringExtra("name"), address, intent.getStringExtra("code").orEmpty()) ?: return
         reload()
         SessionActivity.open(this, host)
     }

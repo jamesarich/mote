@@ -5,13 +5,15 @@ import dev.mote.protocol.DisplayInfo
 import dev.mote.protocol.HEADER_BYTES
 import dev.mote.protocol.HostMessage
 import dev.mote.protocol.Wire
-import io.ktor.network.selector.SelectorManager
-import io.ktor.network.sockets.Socket
-import io.ktor.network.sockets.aSocket
-import io.ktor.network.sockets.openReadChannel
-import io.ktor.network.sockets.openWriteChannel
-import io.ktor.utils.io.readFully
-import io.ktor.utils.io.writeFully
+import java.io.DataInputStream
+import java.io.File
+import java.io.IOException
+import java.net.SocketTimeoutException
+import java.nio.file.Files
+import java.security.cert.X509Certificate
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.X509TrustManager
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
@@ -21,9 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.flow
@@ -132,7 +132,7 @@ suspend fun withServer(
     config: ServerConfig = ServerConfig(helloDeadlineMillis = 400, deniedDelayMillis = 0, maxAuthFailures = 3),
     block: suspend CoroutineScope.(port: Int) -> Unit,
 ) {
-    val server = HostServer(PIN, screen, displays, input, clipboard, cursor, config)
+    val server = HostServer(PIN, testIdentity.context, screen, displays, input, clipboard, cursor, config)
     coroutineScope {
         val bound = CompletableDeferred<Int>()
         val job = launch { server.run("127.0.0.1", 0) { bound.complete(it) } }
@@ -144,17 +144,35 @@ suspend fun withServer(
     }
 }
 
-class TestClient private constructor(private val selector: SelectorManager, private val socket: Socket) {
-    private val input = socket.openReadChannel()
-    private val output = socket.openWriteChannel(autoFlush = false)
+/** One identity for every test server; making a key takes about a second. */
+val testIdentity: HostIdentity by lazy {
+    val folder = Files.createTempDirectory("mote-test").toFile()
+    folder.deleteOnExit()
+    HostIdentity.load(File(folder, "identity.p12").also { it.deleteOnExit() })
+}
 
-    suspend fun send(bytes: ByteArray) {
-        output.writeFully(bytes)
+private val trustAnything = object : X509TrustManager {
+    override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) = Unit
+
+    override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) = Unit
+
+    override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+}
+
+class TestClient private constructor(private val socket: SSLSocket) {
+    private val input = DataInputStream(socket.inputStream)
+    private val output = socket.outputStream
+
+    /** The certificate the host presented, in DER. */
+    val certificate: ByteArray = socket.session.peerCertificates.first().encoded
+
+    suspend fun send(bytes: ByteArray) = withContext(Dispatchers.IO) {
+        output.write(bytes)
         output.flush()
     }
 
     /** The next message of the host, or null once the host closed the connection. */
-    suspend fun read(): Pair<Int, HostMessage?>? = withTimeout(5000) {
+    suspend fun read(): Pair<Int, HostMessage?>? = withContext(Dispatchers.IO) {
         try {
             val header = ByteArray(HEADER_BYTES)
             input.readFully(header)
@@ -162,8 +180,9 @@ class TestClient private constructor(private val selector: SelectorManager, priv
             input.readFully(payload)
             val type = header[0].toInt() and 0xFF
             type to Decode.host(type, payload)
-        } catch (e: Exception) {
-            currentCoroutineContext().ensureActive()
+        } catch (e: SocketTimeoutException) {
+            throw AssertionError("the host sent nothing for 5 seconds", e)
+        } catch (_: IOException) {
             null
         }
     }
@@ -176,15 +195,23 @@ class TestClient private constructor(private val selector: SelectorManager, priv
         }
     }
 
-    fun close() {
-        socket.close()
-        selector.close()
-    }
+    fun close() = socket.close()
 
     companion object {
-        suspend fun connect(port: Int): TestClient {
-            val selector = SelectorManager(Dispatchers.Default)
-            return TestClient(selector, aSocket(selector).tcp().connect("127.0.0.1", port))
+        /** A TLS connection that accepts any certificate; [protocol] is the only TLS version offered. */
+        suspend fun connect(port: Int, protocol: String = "TLSv1.3"): TestClient = withContext(Dispatchers.IO) {
+            val context = SSLContext.getInstance("TLS")
+            context.init(null, arrayOf(trustAnything), null)
+            val socket = context.socketFactory.createSocket("127.0.0.1", port) as SSLSocket
+            socket.enabledProtocols = arrayOf(protocol)
+            socket.soTimeout = 5000
+            try {
+                socket.startHandshake()
+            } catch (e: IOException) {
+                socket.close()
+                throw e
+            }
+            TestClient(socket)
         }
 
         suspend fun join(port: Int, hello: ByteArray = Wire.hello(PIN)): TestClient {

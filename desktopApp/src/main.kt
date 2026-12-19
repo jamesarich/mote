@@ -31,10 +31,10 @@ class DesktopSettings(name: String) : Settings {
     }
 }
 
-/** `--host <address> --pin <pin> [--name <name>]` saves a host and opens it, like the Android debug extras. */
+/** `--host <address> --code <pairing code> [--name <name>]` saves a host and opens it, like the Android debug extras. */
 private fun hostFromArgs(args: Array<String>, store: Hosts): Host? {
     fun value(flag: String) = args.indexOf(flag).takeIf { it >= 0 }?.let { args.getOrNull(it + 1) }
-    return store.putByAddress(value("--name"), value("--host") ?: return null, value("--pin").orEmpty())
+    return store.putByAddress(value("--name"), value("--host") ?: return null, value("--code").orEmpty())
 }
 
 fun main(args: Array<String>) {
@@ -79,7 +79,16 @@ fun main(args: Array<String>) {
         for (id in open) {
             val host = hosts.firstOrNull { it.id == id } ?: continue
             key(id) {
-                SessionWindow(host, toggles, onClose = { open.remove(id) }, onHostList = { listFocus++ })
+                SessionWindow(
+                    host,
+                    toggles,
+                    onPaired = { hostId, fingerprint ->
+                        store.paired(hostId, fingerprint)
+                        reload()
+                    },
+                    onClose = { open.remove(id) },
+                    onHostList = { listFocus++ },
+                )
             }
         }
     }

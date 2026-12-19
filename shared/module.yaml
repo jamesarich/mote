@@ -7,6 +7,7 @@ apply:
 
 aliases:
   - skia: [jvm, iosArm64, iosSimulatorArm64]
+  - jsse: [jvm, android]
 
 dependencies:
   - //protocol: exported
@@ -15,7 +16,6 @@ dependencies:
   - $compose.ui: exported
   - $libs.compose.material3: exported
   - $libs.compose.resources: exported
-  - $libs.ktor.network
   - $libs.kotlinx.coroutines.core: exported
   - $libs.androidx.lifecycle.runtime.compose
 
@@ -27,4 +27,4 @@ settings:
       packageName: dev.mote.resources
   android:
     namespace: dev.mote.shared
-    minSdk: 26
+    minSdk: 29

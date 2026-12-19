@@ -7,16 +7,9 @@ import dev.mote.protocol.HEADER_BYTES
 import dev.mote.protocol.HostMessage
 import dev.mote.protocol.MAX_HOST_PAYLOAD
 import dev.mote.protocol.Msg
+import dev.mote.protocol.Pairing
 import dev.mote.protocol.Pointer
 import dev.mote.protocol.Wire
-import io.ktor.network.selector.SelectorManager
-import io.ktor.network.sockets.aSocket
-import io.ktor.network.sockets.openReadChannel
-import io.ktor.network.sockets.openWriteChannel
-import io.ktor.utils.io.ByteReadChannel
-import io.ktor.utils.io.ByteWriteChannel
-import io.ktor.utils.io.readFully
-import io.ktor.utils.io.writeFully
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -39,7 +32,7 @@ private const val FRAME_HEADER_BYTES = 9
 private const val CONNECT_MILLIS = 5000L
 
 /** Why a connection ended. */
-enum class Failure { WrongPin, Unreachable, Dropped, BadData }
+enum class Failure { WrongPin, WrongCode, HostChanged, Unreachable, Dropped, BadData }
 
 /** What one session's toggles allow; read on the input paths and the reader thread. */
 class Toggles {
@@ -74,7 +67,8 @@ interface VideoSink {
 sealed interface LinkState {
     data object Connecting : LinkState
 
-    data class Open(val codec: Int, val cursorChannel: Boolean) : LinkState
+    /** [fingerprint] is the host's certificate fingerprint in hex, to keep for the next connection. */
+    data class Open(val codec: Int, val cursorChannel: Boolean, val fingerprint: String) : LinkState
 
     data class Closed(val why: Failure) : LinkState
 }
@@ -86,7 +80,8 @@ sealed interface LinkState {
 class Link(
     private val host: String,
     private val port: Int,
-    private val pin: String,
+    private val code: String,
+    private val fingerprint: String,
     private val toggles: Toggles,
     private val capabilities: Capabilities,
     private val video: VideoSink,
@@ -110,6 +105,9 @@ class Link(
 
     @Volatile private var accepted = false
 
+    @Volatile private var transport: Transport? = null
+    private var offered = ""
+
     // What is down on the host, so it can be let go when a toggle or focus change would swallow the up. UI thread only.
     private val heldKeys = HashSet<Int>()
     private var heldButton = -1
@@ -120,45 +118,49 @@ class Link(
     fun start() {
         scope.launch {
             var reason = Failure.Unreachable
-            val selector = SelectorManager(Dispatchers.Default)
             try {
-                val socket = withTimeout(CONNECT_MILLIS) {
-                    aSocket(selector).tcp().connect(host, port) {
-                        noDelay = true
-                        keepAlive = true
-                    }
-                }
-                try {
-                    coroutineScope {
-                        val writer = launch { write(socket.openWriteChannel(autoFlush = false)) }
-                        send(Wire.hello(pin, capabilities.codecs, capabilities.wantCursor, capabilities.maxWidth, capabilities.maxHeight))
-                        reason = read(socket.openReadChannel())
+                val opened = withTimeout(2 * CONNECT_MILLIS) { openTransport(host, port, CONNECT_MILLIS) }
+                transport = opened
+                // Nothing is sent to a host that fails the pairing rules.
+                when (trust(code, fingerprint, opened.certificate)) {
+                    Trust.WrongCode -> reason = Failure.WrongCode
+                    Trust.HostChanged -> reason = Failure.HostChanged
+                    Trust.Pair, Trust.Known -> coroutineScope {
+                        offered = hex(Pairing.fingerprint(opened.certificate))
+                        val writer = launch { write(opened) }
+                        send(
+                            Wire.hello(
+                                Pairing.pin(code),
+                                capabilities.codecs,
+                                capabilities.wantCursor,
+                                capabilities.maxWidth,
+                                capabilities.maxHeight,
+                            ),
+                        )
+                        reason = read(opened)
                         writer.cancel()
                     }
-                } finally {
-                    socket.close()
                 }
             } catch (_: Throwable) {
-                // A refused or timed-out connect, a dropped socket, or close().
+                // A refused or timed-out connect, a dropped connection, or close().
                 if (accepted) reason = Failure.Dropped
             } finally {
-                selector.close()
                 close()
                 mutableState.value = LinkState.Closed(reason)
             }
         }
     }
 
-    private suspend fun read(input: ByteReadChannel): Failure {
+    private suspend fun read(input: Transport): Failure {
         val header = ByteArray(HEADER_BYTES)
         var buffer = ByteArray(1 shl 18)
         while (true) {
-            input.readFully(header)
+            input.readFully(header, HEADER_BYTES)
             val type = header[0].toInt() and 0xFF
             val length = Wire.payloadLength(header)
             if (length < 0 || length > MAX_HOST_PAYLOAD) return Failure.BadData
             if (buffer.size < length) buffer = ByteArray(length)
-            input.readFully(buffer, 0, length)
+            input.readFully(buffer, length)
             if (type == Msg.FRAME) {
                 if (!accepted || length < FRAME_HEADER_BYTES) return Failure.BadData
                 val flags = buffer[0].toInt() and 0xFF
@@ -181,7 +183,7 @@ class Link(
                 if (message.cursorChannel && !capabilities.wantCursor) return Failure.BadData
                 accepted = true
                 video.open(message.codec)
-                mutableState.value = LinkState.Open(message.codec, message.cursorChannel)
+                mutableState.value = LinkState.Open(message.codec, message.cursorChannel, offered)
                 continue
             }
             if (!accepted) return Failure.BadData
@@ -198,12 +200,12 @@ class Link(
         }
     }
 
-    private suspend fun write(output: ByteWriteChannel) {
+    private suspend fun write(output: Transport) {
         for (first in outbox) {
-            output.writeFully(first)
+            val batch = mutableListOf(first)
             // Whatever else is already waiting goes out in the same flush.
-            while (true) output.writeFully(outbox.tryReceive().getOrNull() ?: break)
-            output.flush()
+            while (true) batch.add(outbox.tryReceive().getOrNull() ?: break)
+            output.write(batch)
         }
     }
 
@@ -257,6 +259,7 @@ class Link(
 
     fun close() {
         outbox.close()
+        transport?.close()
         scope.cancel()
     }
 }

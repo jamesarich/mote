@@ -38,22 +38,23 @@ private object AwtClipboard : LocalClipboard {
     }
 }
 
-private fun session(settings: Settings, sink: JpegSink) = Session(
+private fun session(settings: Settings, sink: JpegSink, onPaired: (String, String) -> Unit) = Session(
     settings = settings,
     clipboard = AwtClipboard,
     uiContext = Dispatchers.Swing,
     video = { sink },
     capabilities = Capabilities(wantCursor = true),
+    onPaired = onPaired,
 )
 
 /** One host's desktop in its own window, like one panel per host on the headset. */
 @Composable
-fun SessionWindow(host: Host, settings: Settings, onClose: () -> Unit, onHostList: () -> Unit) {
+fun SessionWindow(host: Host, settings: Settings, onPaired: (String, String) -> Unit, onClose: () -> Unit, onHostList: () -> Unit) {
     val sink = remember { JpegSink() }
-    val session = remember { session(settings, sink) }
+    val session = remember { session(settings, sink, onPaired) }
     DisposableEffect(Unit) { onDispose { session.stop() } }
-    // Reconnects when the host is edited: a corrected PIN or a new address.
-    LaunchedEffect(host.address, host.pin) { session.connect(host) }
+    // Reconnects when the host is edited: a corrected pairing code or a new address.
+    LaunchedEffect(host.address, host.code) { session.connect(host) }
 
     Window(
         onCloseRequest = onClose,

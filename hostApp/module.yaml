@@ -7,6 +7,7 @@ dependencies:
   - //server
   - //protocol
   - $libs.kotlinx.coroutines.core
+  - $libs.jmdns
 
 settings:
   jvm:
