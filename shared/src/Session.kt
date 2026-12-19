@@ -3,7 +3,16 @@ package dev.mote.client
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import dev.mote.protocol.HostMessage
 import kotlin.concurrent.Volatile
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 /** Where a session is in its connection. */
 sealed interface Phase {
@@ -23,17 +32,20 @@ interface LocalClipboard {
 }
 
 /**
- * One host's session: its connection, its toggles and its clipboard sync. Each platform draws the JPEGs given
- * to the sink [frames] makes for each connection, feeds input to [link], and calls [connect], [stop], [focusChanged] and [key] from its UI thread.
- * [ui] runs a block on that thread.
+ * One host's session: its connection, its toggles and its clipboard sync. Each platform draws the video given to the
+ * sink [video] makes for each connection, feeds input to [link], and calls [connect], [stop], [focusChanged] and [key]
+ * from its UI thread. State changes are collected on [uiContext], which must be that thread's dispatcher.
  */
 class Session(
     private val settings: Settings,
     private val clipboard: LocalClipboard,
-    private val ui: (() -> Unit) -> Unit,
-    private val frames: () -> (ByteArray, Int) -> Unit,
+    uiContext: CoroutineContext,
+    private val video: () -> VideoSink,
+    private val capabilities: Capabilities = Capabilities(),
     private val onConnected: () -> Unit = {},
 ) {
+    private val scope = CoroutineScope(SupervisorJob() + uiContext)
+    private var collecting: Job? = null
     private val toggles = Toggles()
     var phase by mutableStateOf<Phase>(Phase.Connecting)
         private set
@@ -45,6 +57,15 @@ class Session(
         private set
     @Volatile var link: Link? = null
         private set
+
+    private val mutableDisplays = MutableStateFlow<HostMessage.Displays?>(null)
+    private val mutableCursorShape = MutableStateFlow<HostMessage.CursorShape?>(null)
+    private val mutableCursorPosition = MutableStateFlow<HostMessage.CursorPos?>(null)
+
+    /** The host's displays and which one is shown; null until the host lists them. */
+    val displays: StateFlow<HostMessage.Displays?> = mutableDisplays.asStateFlow()
+    val cursorShape: StateFlow<HostMessage.CursorShape?> = mutableCursorShape.asStateFlow()
+    val cursorPosition: StateFlow<HostMessage.CursorPos?> = mutableCursorPosition.asStateFlow()
 
     // The address and PIN a host refused. A try counts toward the host's lockout, so the same pair is not sent again.
     private var refused: Pair<String, String>? = null
@@ -66,49 +87,66 @@ class Session(
         }
         refused = null
         phase = Phase.Connecting
-        val sink = frames()
+        mutableDisplays.value = null
+        mutableCursorShape.value = null
+        mutableCursorPosition.value = null
+        val sink = video()
         lateinit var mine: Link
-        mine = Link(
-            host.hostName, host.port, host.pin, toggles,
-            // A connection that was replaced must not draw over its successor.
-            onFrame = { buffer, length -> if (link === mine) sink(buffer, length) },
-            onClipboard = { text ->
-                ui {
-                    if (link === mine && toggles.clipboard) {
+        // A connection that was replaced must not draw over its successor.
+        val guarded = object : VideoSink {
+            override fun open(codec: Int) {
+                if (link === mine) sink.open(codec)
+            }
+
+            override fun frame(keyframe: Boolean, ptsMicros: Long, buffer: ByteArray, offset: Int, length: Int) {
+                if (link === mine) sink.frame(keyframe, ptsMicros, buffer, offset, length)
+            }
+        }
+        mine = Link(host.hostName, host.port, host.pin, toggles, capabilities, guarded)
+        link = mine
+        collecting = scope.launch {
+            launch {
+                mine.clips.collect { text ->
+                    if (toggles.clipboard) {
                         lastClip = text
                         clipboard.write(host.name, text)
                     }
                 }
-            },
-            onConnected = {
-                ui {
-                    if (link === mine) {
+            }
+            launch { mine.displays.collect { mutableDisplays.value = it } }
+            launch { mine.cursorShape.collect { mutableCursorShape.value = it } }
+            launch { mine.cursorPosition.collect { mutableCursorPosition.value = it } }
+            mine.state.collect { state ->
+                when (state) {
+                    LinkState.Connecting -> {}
+                    is LinkState.Open -> {
                         // The host's clipboard wins at connect; only later local copies go across.
                         if (focused) lastClip = clipboard.read()
                         phase = Phase.Connected
                         mine.clipboardEnable(toggles.clipboard)
                         onConnected()
                     }
-                }
-            },
-            onClosed = { why ->
-                ui {
-                    if (link === mine) {
+                    is LinkState.Closed -> {
                         link = null
-                        if (why == Failure.WrongPin) refused = host.address to host.pin
-                        phase = Phase.Failed(why)
+                        if (state.why == Failure.WrongPin) refused = host.address to host.pin
+                        phase = Phase.Failed(state.why)
                     }
                 }
-            },
-        )
-        link = mine
+            }
+        }
         mine.start()
     }
 
     /** Closes the connection without reporting a failure. */
     fun stop() {
+        collecting?.cancel()
+        collecting = null
         link?.close()
         link = null
+    }
+
+    fun selectDisplay(id: Int) {
+        link?.selectDisplay(id)
     }
 
     fun allowMouse(on: Boolean) {

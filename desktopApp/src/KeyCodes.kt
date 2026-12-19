@@ -1,5 +1,6 @@
 package dev.mote.client
 
+import androidx.compose.ui.awt.awtEventOrNull
 import androidx.compose.ui.input.key.KeyEvent
 import dev.mote.protocol.Keys
 import java.awt.event.KeyEvent as Awt
@@ -45,7 +46,7 @@ private val sided = mapOf(
 
 /** The Android keycode the wire carries for a desktop key event, or null for a key the hosts do not map. */
 fun androidKeyCode(event: KeyEvent): Int? {
-    val awt = event.nativeKeyEvent as? Awt ?: return null
+    val awt = event.awtEventOrNull ?: return null
     val code = awt.keyCode
     return when (code) {
         in Awt.VK_A..Awt.VK_Z -> Keys.A + (code - Awt.VK_A)

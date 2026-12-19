@@ -1,0 +1,15 @@
+product: jvm/app
+
+apply:
+  - //common.module-template.yaml
+
+dependencies:
+  - //server
+  - //protocol
+  - $libs.kotlinx.coroutines.core
+
+settings:
+  jvm:
+    jdk:
+      distributions: [jetbrains]
+    mainClass: dev.mote.host.MainKt

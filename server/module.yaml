@@ -1,0 +1,12 @@
+product: jvm/lib
+
+apply:
+  - //common.module-template.yaml
+
+dependencies:
+  - //protocol: exported
+  - $libs.kotlinx.coroutines.core: exported
+  - $libs.ktor.network
+
+test-dependencies:
+  - $libs.kotlinx.coroutines.test

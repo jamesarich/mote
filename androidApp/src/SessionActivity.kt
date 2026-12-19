@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -14,14 +13,20 @@ import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
-import androidx.activity.enableEdgeToEdge
+import androidx.core.view.WindowCompat
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /** One host's desktop. Each host opens in its own task, so several can sit side by side. */
 class SessionActivity : ComponentActivity() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var screen: ScreenView
     private lateinit var session: Session
     private var host by mutableStateOf(Host("", "", "", ""))
@@ -30,11 +35,13 @@ class SessionActivity : ComponentActivity() {
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener { session.pushClipboard() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        WindowCompat.enableEdgeToEdge(window)
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         screen = ScreenView(this)
+        val metrics = resources.displayMetrics
+        val longSide = maxOf(metrics.widthPixels, metrics.heightPixels)
         session = Session(
             settings = AndroidSettings(this, "toggles"),
             clipboard = object : LocalClipboard {
@@ -43,24 +50,24 @@ class SessionActivity : ComponentActivity() {
 
                 override fun write(label: String, text: String) = clips.setPrimaryClip(ClipData.newPlainText(label, text))
             },
-            ui = { runOnUiThread(it) },
-            frames = {
-                // The view keeps each frame for redraws and hands back the one before it to decode into.
-                val options = BitmapFactory.Options().apply { inMutable = true }
-                val sink = { buffer: ByteArray, length: Int ->
-                    val bitmap = try {
-                        BitmapFactory.decodeByteArray(buffer, 0, length, options)
-                    } catch (_: IllegalArgumentException) {
-                        options.inBitmap = null
-                        BitmapFactory.decodeByteArray(buffer, 0, length, options)
-                    }
-                    if (bitmap != null) options.inBitmap = screen.show(bitmap)
-                }
-                sink
-            },
+            uiContext = Dispatchers.Main.immediate,
+            video = { screen.newSink() },
+            capabilities = Capabilities(
+                codecs = DeviceCodecs.decodable,
+                wantCursor = true,
+                maxWidth = longSide,
+                maxHeight = longSide,
+            ),
             onConnected = { screen.requestFocus() },
         )
         screen.session = session
+        scope.launch { session.cursorShape.collect { screen.cursor.setShape(it) } }
+        scope.launch { session.cursorPosition.collect { screen.cursor.setPosition(it) } }
+        scope.launch {
+            session.displays.collect { list ->
+                screen.cursor.setDisplayWidth(list?.displays?.firstOrNull { it.id == list.selected }?.width ?: 0)
+            }
+        }
 
         // The controls are a sibling above the picture, not its parent: touches, hovers and scrolls
         // that no control takes fall through to the picture as plain view events.
@@ -88,6 +95,7 @@ class SessionActivity : ComponentActivity() {
 
     override fun onDestroy() {
         clips.removePrimaryClipChangedListener(clipListener)
+        scope.cancel()
         super.onDestroy()
     }
 

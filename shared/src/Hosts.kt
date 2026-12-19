@@ -56,12 +56,7 @@ class Hosts(private val settings: Settings) {
     fun load(): List<Host> =
         settings.getString(KEY).orEmpty().lines().mapNotNull { line ->
             val parts = line.split('\t')
-            when (parts.size) {
-                4 -> Host(parts[0], parts[1], parts[2], parts[3])
-                // Lists saved before hosts had ids.
-                3 -> Host(parts[1], parts[0], parts[1], parts[2])
-                else -> null
-            }
+            if (parts.size == 4) Host(parts[0], parts[1], parts[2], parts[3]) else null
         }
 
     private fun save(hosts: List<Host>) =

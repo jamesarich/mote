@@ -5,7 +5,7 @@ import android.content.pm.ApplicationInfo
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
+import androidx.core.view.WindowCompat
 import androidx.compose.runtime.mutableStateListOf
 
 /** The host list. Tapping a host opens its session in a separate task. */
@@ -14,7 +14,7 @@ class MainActivity : ComponentActivity() {
     private val store by lazy { Hosts(AndroidSettings(this, "hosts")) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        WindowCompat.enableEdgeToEdge(window)
         super.onCreate(savedInstanceState)
         setContent {
             MoteTheme {

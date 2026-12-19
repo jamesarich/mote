@@ -1,5 +1,8 @@
 modules:
   - androidApp
   - desktopApp
+  - hostApp
+  - iosApp
   - protocol
+  - server
   - shared

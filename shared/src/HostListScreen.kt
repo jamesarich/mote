@@ -18,8 +18,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -163,7 +164,6 @@ private fun HostCard(host: Host, onOpen: () -> Unit, onEdit: () -> Unit, onRemov
         },
     ) {
         ListItem(
-            headlineContent = { Text(host.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             supportingContent = { Text(host.address, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             leadingContent = { Icon(MoteIcons.Desktop, contentDescription = null) },
             trailingContent = {
@@ -175,7 +175,9 @@ private fun HostCard(host: Host, onOpen: () -> Unit, onEdit: () -> Unit, onRemov
                 }
             },
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        )
+        ) {
+            Text(host.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
@@ -201,9 +203,12 @@ private fun EmptyState(modifier: Modifier = Modifier) {
 /** Adds a host, or edits [host]. [others] are the saved hosts an address must not repeat. */
 @Composable
 private fun HostDialog(host: Host?, others: List<Host>, onDismiss: () -> Unit, onSave: (Host) -> Unit) {
-    var name by rememberSaveable { mutableStateOf(host?.name.orEmpty()) }
-    var address by rememberSaveable { mutableStateOf(host?.address.orEmpty()) }
-    var pin by rememberSaveable { mutableStateOf(host?.pin.orEmpty()) }
+    val nameField = rememberTextFieldState(host?.name.orEmpty())
+    val addressField = rememberTextFieldState(host?.address.orEmpty())
+    val pinField = rememberTextFieldState(host?.pin.orEmpty())
+    val name = nameField.text.toString()
+    val address = addressField.text.toString()
+    val pin = pinField.text.toString()
     val normalized = Host.normalize(address)
     val duplicate = others.firstOrNull { it.address == normalized && it.id != host?.id }
     val addressError = when {
@@ -218,7 +223,12 @@ private fun HostDialog(host: Host?, others: List<Host>, onDismiss: () -> Unit, o
         null
     }
     val first = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+    LaunchedEffect(Unit) {
+        try {
+            first.requestFocus()
+        } catch (_: IllegalStateException) {
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -226,31 +236,29 @@ private fun HostDialog(host: Host?, others: List<Host>, onDismiss: () -> Unit, o
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
+                    state = nameField,
                     label = { Text(stringResource(Res.string.field_name)) },
-                    singleLine = true,
+                    lineLimits = TextFieldLineLimits.SingleLine,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                     modifier = Modifier.fillMaxWidth().focusRequester(first),
                 )
                 OutlinedTextField(
-                    value = address,
-                    onValueChange = { address = it },
+                    state = addressField,
                     label = { Text(stringResource(Res.string.field_address)) },
                     supportingText = { Text(addressError ?: stringResource(Res.string.field_address_hint)) },
                     isError = addressError != null,
-                    singleLine = true,
+                    lineLimits = TextFieldLineLimits.SingleLine,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
-                    value = pin,
-                    onValueChange = { typed -> pin = typed.filter { it in '0'..'9' } },
+                    state = pinField,
+                    inputTransformation = { if (!asCharSequence().all { it in '0'..'9' }) revertAllChanges() },
                     label = { Text(stringResource(Res.string.field_pin)) },
                     supportingText = { Text(stringResource(Res.string.field_pin_hint)) },
-                    singleLine = true,
+                    lineLimits = TextFieldLineLimits.SingleLine,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { result?.let(onSave) }),
+                    onKeyboardAction = { result?.let(onSave) },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }

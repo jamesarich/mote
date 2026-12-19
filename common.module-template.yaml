@@ -1,4 +1,5 @@
-# Applied by every module that uses Compose.
 settings:
+  kotlin:
+    version: 2.5.0
   compose:
-    version: 1.12.2
+    version: 1.14.0-alpha01

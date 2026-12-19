@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Button
 import androidx.compose.material3.ElevatedCard
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconToggleButton
@@ -34,6 +36,7 @@ import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -46,6 +49,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.mote.protocol.HostMessage
 
 /**
  * What sits over a host's picture: the controls while connected, the status card otherwise.
@@ -61,6 +66,7 @@ fun SessionOverlay(
     onHostList: () -> Unit,
 ) {
     val phase = session.phase
+    val displays by session.displays.collectAsStateWithLifecycle()
     Box(Modifier.fillMaxSize()) {
         if (phase == Phase.Connected) {
             SessionControls(
@@ -68,6 +74,11 @@ fun SessionOverlay(
                 mouse = session.mouse,
                 keys = session.keys,
                 clipboard = session.clipboardSync,
+                displays = displays,
+                onDisplay = {
+                    session.selectDisplay(it)
+                    onUsed()
+                },
                 onMouse = {
                     session.allowMouse(it)
                     onUsed()
@@ -153,6 +164,8 @@ private fun SessionControls(
     mouse: Boolean,
     keys: Boolean,
     clipboard: Boolean,
+    displays: HostMessage.Displays?,
+    onDisplay: (Int) -> Unit,
     onMouse: (Boolean) -> Unit,
     onKeys: (Boolean) -> Unit,
     onClipboard: (Boolean) -> Unit,
@@ -168,6 +181,7 @@ private fun SessionControls(
             ControlToggle(stringResource(Res.string.toggle_mouse), MoteIcons.Mouse, mouse, onMouse)
             ControlToggle(stringResource(Res.string.toggle_keys), MoteIcons.Keys, keys, onKeys)
             ControlToggle(stringResource(Res.string.toggle_clipboard), MoteIcons.Clipboard, clipboard, onClipboard)
+            if (displays != null && displays.displays.size > 1) DisplayPicker(displays, onDisplay)
             // Only where there is an on-screen keyboard to raise.
             if (onKeyboard != null) {
                 val keyboard = stringResource(Res.string.on_screen_keyboard)
@@ -196,5 +210,31 @@ private fun ControlToggle(label: String, icon: ImageVector, checked: Boolean, on
             shapes = IconButtonDefaults.toggleableShapes(),
             modifier = Modifier.semantics { stateDescription = state },
         ) { Icon(icon, contentDescription = label) }
+    }
+}
+
+@Composable
+private fun DisplayPicker(displays: HostMessage.Displays, onSelect: (Int) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val label = stringResource(Res.string.switch_display)
+    Box {
+        Tip(label, TooltipAnchorPosition.Below) {
+            IconButton(onClick = { open = true }) { Icon(MoteIcons.Desktop, contentDescription = label) }
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            displays.displays.forEachIndexed { index, display ->
+                val name = display.name.ifEmpty { stringResource(Res.string.display_unnamed, index + 1) }
+                DropdownMenuItem(
+                    text = { Text(stringResource(Res.string.display_label, name, display.width, display.height)) },
+                    trailingIcon = {
+                        if (display.id == displays.selected) Icon(MoteIcons.Check, contentDescription = stringResource(Res.string.state_selected))
+                    },
+                    onClick = {
+                        open = false
+                        onSelect(display.id)
+                    },
+                )
+            }
+        }
     }
 }

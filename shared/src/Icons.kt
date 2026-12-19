@@ -44,6 +44,7 @@ object MoteIcons {
     val ExpandLess by lazy { icon("M6,15l6,-6l6,6") }
     val Desktop by lazy { icon("M4,5h16a1,1 0 0 1 1,1v10a1,1 0 0 1 -1,1H4a1,1 0 0 1 -1,-1V6a1,1 0 0 1 1,-1z", "M9,21h6M12,17v4") }
     val Mouse by lazy { icon("M12,3a6,6 0 0 0 -6,6v6a6,6 0 0 0 12,0V9a6,6 0 0 0 -6,-6z", "M12,7v3") }
+    val Check by lazy { icon("M5,12l5,5L20,7") }
     val Keys by lazy { icon(KEYBOARD_BODY, KEYBOARD_KEYS, "M7,14h10") }
     val Clipboard by lazy {
         icon(

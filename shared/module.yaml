@@ -1,9 +1,12 @@
 product:
   type: kmp/lib
-  platforms: [jvm, android]
+  platforms: [jvm, android, iosArm64, iosSimulatorArm64]
 
 apply:
   - //common.module-template.yaml
+
+aliases:
+  - skia: [jvm, iosArm64, iosSimulatorArm64]
 
 dependencies:
   - //protocol: exported
@@ -13,6 +16,8 @@ dependencies:
   - $libs.compose.material3: exported
   - $libs.compose.resources: exported
   - $libs.ktor.network
+  - $libs.kotlinx.coroutines.core: exported
+  - $libs.androidx.lifecycle.runtime.compose
 
 settings:
   compose:

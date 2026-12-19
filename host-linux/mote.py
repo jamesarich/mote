@@ -4,6 +4,7 @@
 Wire format: ../PROTOCOL.md. Run `mote.py pin` to print the address and PIN.
 """
 
+import collections
 import os
 import secrets
 import socket
@@ -21,20 +22,80 @@ PORT = 7878
 MAX_WIDTH = 1920
 FPS = 30
 JPEG_QUALITY = 60
+BITRATE_KBPS = 8000
 MAX_AUTH_FAILURES = 10
 MAX_PAYLOAD = 1 << 16
 MAX_TEXT = 4096
+MAX_PIN = 64
+MAX_CODECS = 3
+MAX_DISPLAYS = 255
+MAX_DISPLAY_NAME = 255
+MAX_FRAME_LAG = 0.5
+SEND_BUFFER = 256 * 1024
 
-HELLO, POINTER, SCROLL, KEY, TEXT, CLIP_SET, CLIP_ENABLE = 1, 2, 3, 4, 5, 6, 7
-FRAME, OK, DENIED, CLIP = 16, 17, 18, 19
+HELLO, POINTER, SCROLL, KEY, TEXT, CLIP_SET, CLIP_ENABLE, REQUEST_KEYFRAME, SELECT_DISPLAY = range(1, 10)
+FRAME, OK, DENIED, CLIP, DISPLAYS = 16, 17, 18, 19, 20
+JPEG, H264, HEVC = 0, 1, 2
 
 RD = "org.gnome.Mutter.RemoteDesktop"
 SC = "org.gnome.Mutter.ScreenCast"
+DC = "org.gnome.Mutter.DisplayConfig"
 TEXT_MIME = "text/plain;charset=utf-8"
 PIN_PATH = os.path.join(GLib.get_user_config_dir(), "mote", "pin")
 
 BUTTONS = {0: 0x110, 1: 0x111, 2: 0x112}  # BTN_LEFT, BTN_RIGHT, BTN_MIDDLE
 KEY_ENTER = 28
+
+Encoder = collections.namedtuple("Encoder", "name element format caps")
+
+H264_CAPS = "video/x-h264,stream-format=byte-stream,alignment=au"
+H265_CAPS = "video/x-h265,stream-format=byte-stream,alignment=au"
+
+# Tried in order; the first whose element exists and starts on this machine is used.
+CANDIDATES = {
+    H264: [
+        Encoder(
+            "nvh264enc",
+            f"nvh264enc name=enc bitrate={BITRATE_KBPS} gop-size=-1 bframes=0 zerolatency=true repeat-sequence-header=true",
+            "NV12", H264_CAPS,
+        ),
+        Encoder(
+            "vaapih264enc",
+            f"vaapih264enc name=enc bitrate={BITRATE_KBPS} keyframe-period=0 max-bframes=0 rate-control=cbr",
+            "NV12", H264_CAPS,
+        ),
+        Encoder(
+            "x264enc",
+            f"x264enc name=enc tune=zerolatency speed-preset=veryfast bitrate={BITRATE_KBPS} "
+            'key-int-max=2147483647 bframes=0 byte-stream=true option-string="scenecut=0:repeat-headers=1"',
+            "I420", H264_CAPS,
+        ),
+    ],
+    HEVC: [
+        Encoder(
+            "nvh265enc",
+            f"nvh265enc name=enc bitrate={BITRATE_KBPS} gop-size=-1 zerolatency=true repeat-sequence-header=true",
+            "NV12", H265_CAPS,
+        ),
+        Encoder(
+            "vaapih265enc",
+            f"vaapih265enc name=enc bitrate={BITRATE_KBPS} keyframe-period=0 max-bframes=0 rate-control=cbr",
+            "NV12", H265_CAPS,
+        ),
+        Encoder(
+            "x265enc",
+            f"x265enc name=enc tune=zerolatency speed-preset=veryfast bitrate={BITRATE_KBPS} "
+            'key-int-max=2147483647 option-string="scenecut=0:repeat-headers=1"',
+            "I420", H265_CAPS,
+        ),
+    ],
+}
+
+ENCODERS = {JPEG: Encoder("jpegenc", f"jpegenc name=enc quality={JPEG_QUALITY}", None, "image/jpeg")}
+
+
+class Malformed(Exception):
+    """A client message that breaks its layout; the connection closes."""
 
 
 def _keymap():
@@ -88,8 +149,88 @@ def lan_address():
             return "?"
 
 
+def probe_encoders():
+    """Fills ENCODERS with the first working element per codec; the parse also checks its property names."""
+    for codec, candidates in CANDIDATES.items():
+        for encoder in candidates:
+            if Gst.ElementFactory.find(encoder.name) is None:
+                continue
+            try:
+                probe = Gst.parse_bin_from_description(encoder.element, True)
+            except GLib.Error as e:
+                log(f"{encoder.name} unusable: {e.message}")
+                continue
+            ready = probe.set_state(Gst.State.READY) != Gst.StateChangeReturn.FAILURE
+            probe.set_state(Gst.State.NULL)
+            if ready:
+                ENCODERS[codec] = encoder
+                break
+            log(f"{encoder.name} does not start")
+    log("encoders: " + ", ".join(f"{codec}={e.name}" for codec, e in sorted(ENCODERS.items())))
+
+
+def fit(size, max_width, max_height):
+    """The even output size within the client's limits and the host's width cap, keeping the aspect ratio."""
+    width, height = size
+    scale = min(1.0, (min(max_width, MAX_WIDTH) if max_width else MAX_WIDTH) / width)
+    if max_height:
+        scale = min(scale, max_height / height)
+    return max(int(width * scale) & ~1, 2), max(int(height * scale) & ~1, 2)
+
+
+def branch_description(key):
+    codec, width, height = key
+    encoder = ENCODERS[codec]
+    raw = f"video/x-raw,width={width},height={height}"
+    if encoder.format:
+        raw += f",format={encoder.format},colorimetry=bt709"
+    return (
+        "queue leaky=downstream max-size-buffers=2 max-size-bytes=0 max-size-time=0 ! videoconvert ! videoscale ! "
+        f"{raw} ! {encoder.element} ! {encoder.caps} ! "
+        "appsink name=sink emit-signals=true max-buffers=2 drop=false sync=false"
+    )
+
+
+class Branch:
+    """One encoder fed from the capture tee, shared by every client with the same codec and size."""
+
+    def __init__(self, key, on_frame):
+        self.key = key
+        self.on_frame = on_frame
+        self.last_pts = 0
+        self.bin = Gst.parse_bin_from_description(branch_description(key), True)
+        self.encoder = self.bin.get_by_name("enc")
+        self.bin.get_by_name("sink").connect("new-sample", self._sample)
+        self.pad = None
+
+    def _sample(self, sink):
+        sample = sink.emit("pull-sample")
+        if sample is None:
+            return Gst.FlowReturn.OK
+        buffer = sample.get_buffer()
+        ok, info = buffer.map(Gst.MapFlags.READ)
+        if not ok:
+            return Gst.FlowReturn.OK
+        data = bytes(info.data)
+        buffer.unmap(info)
+        keyframe = self.key[0] == JPEG or not buffer.has_flags(Gst.BufferFlags.DELTA_UNIT)
+        if buffer.pts == Gst.CLOCK_TIME_NONE:
+            pts = time.monotonic_ns() // 1000
+        else:
+            pts = (buffer.pts + self.bin.get_base_time()) // 1000
+        self.last_pts = max(pts, self.last_pts + 1)
+        self.on_frame(self.key, keyframe, self.last_pts, data)
+        return Gst.FlowReturn.OK
+
+    def force_keyframe(self):
+        if self.key[0] == JPEG:
+            return
+        request = Gst.Structure.new_from_string("GstForceKeyUnit, all-headers=(boolean)true")
+        self.encoder.send_event(Gst.Event.new_custom(Gst.EventType.CUSTOM_UPSTREAM, request))
+
+
 class Desktop:
-    """One Mutter remote-desktop session with a screen cast of the primary monitor."""
+    """One Mutter remote-desktop session with a screen cast of one monitor, fanned out to encoder branches."""
 
     def __init__(self, on_frame, on_clip, on_closed):
         self.bus = Gio.bus_get_sync(Gio.BusType.SESSION)
@@ -99,8 +240,12 @@ class Desktop:
         self.lock = threading.RLock()
         self.session = None
         self.stream = None
+        self.connector = None
         self.size = (1, 1)
         self.pipeline = None
+        self.tee = None
+        self.branches = {}
+        self.wanted = set()
         self.subs = []
         self.clip_out = b""
 
@@ -118,20 +263,47 @@ class Desktop:
         except GLib.Error as e:
             log(f"{method} failed: {e.message}")
 
-    def start(self):
+    def displays(self):
+        """The logical monitors from Mutter's DisplayConfig, as dicts with connector, name, size and primary."""
+        state = self._call(DC, "/org/gnome/Mutter/DisplayConfig", DC, "GetCurrentState").unpack()
+        monitors = {m[0][0]: m for m in state[1]}
+        result = []
+        for _x, _y, _scale, transform, primary, members, _props in state[2]:
+            connector = members[0][0]
+            _spec, modes, props = monitors[connector]
+            current = next((m for m in modes if m[6].get("is-current")), None)
+            if current is None:
+                continue
+            width, height = (current[2], current[1]) if transform & 1 else (current[1], current[2])
+            result.append({
+                "connector": connector,
+                "name": props.get("display-name", connector),
+                "width": min(width, 0xFFFF),
+                "height": min(height, 0xFFFF),
+                "primary": primary,
+            })
+        return result
+
+    def start(self, connector=None):
         with self.lock:
             if self.session is not None:
                 return
+            if connector is None:
+                displays = self.displays()
+                if not displays:
+                    raise RuntimeError("no display")
+                connector = next((d for d in displays if d["primary"]), displays[0])["connector"]
             session = self._call(RD, "/org/gnome/Mutter/RemoteDesktop", RD, "CreateSession").unpack()[0]
             get = GLib.Variant("(ss)", (RD + ".Session", "SessionId"))
             session_id = self._call(RD, session, "org.freedesktop.DBus.Properties", "Get", get).unpack()[0]
             link = GLib.Variant("(a{sv})", ({"remote-desktop-session-id": GLib.Variant("s", session_id)},))
             cast = self._call(SC, "/org/gnome/Mutter/ScreenCast", SC, "CreateSession", link).unpack()[0]
-            record = GLib.Variant("(sa{sv})", ("", {"cursor-mode": GLib.Variant("u", 1)}))
+            record = GLib.Variant("(sa{sv})", (connector, {"cursor-mode": GLib.Variant("u", 1)}))
             stream = self._call(SC, cast, SC + ".Session", "RecordMonitor", record).unpack()[0]
             get = GLib.Variant("(ss)", (SC + ".Stream", "Parameters"))
             params = self._call(SC, stream, "org.freedesktop.DBus.Properties", "Get", get).unpack()[0]
             self.size = params.get("size", (1920, 1080))
+            self.connector = connector
             sub = self.bus.signal_subscribe
             self.subs = [
                 sub(SC, SC + ".Stream", "PipeWireStreamAdded", stream, None, 0, self._stream_added),
@@ -145,12 +317,14 @@ class Desktop:
                 self._call(RD, session, RD + ".Session", "EnableClipboard", GLib.Variant("(a{sv})", ({},)))
             except GLib.Error as e:
                 log(f"clipboard unavailable: {e.message}")
-            log(f"session started, {self.size[0]}x{self.size[1]}")
+            log(f"session started on {connector}, {self.size[0]}x{self.size[1]}")
 
     def stop(self):
         with self.lock:
             session, self.session, self.stream = self.session, None, None
-            pipeline, self.pipeline = self.pipeline, None
+            pipeline, self.pipeline, self.tee = self.pipeline, None, None
+            self.branches = {}
+            self.wanted = set()
             subs, self.subs = self.subs, []
         for sub in subs:
             self.bus.signal_unsubscribe(sub)
@@ -171,33 +345,81 @@ class Desktop:
         self.on_closed()
 
     def _stream_added(self, _bus, _sender, _path, _iface, _signal, params):
-        width, height = self.size
-        scale = ""
-        if width > MAX_WIDTH:
-            out_height = (MAX_WIDTH * height // width) & ~1
-            scale = f"videoscale ! video/x-raw,width={MAX_WIDTH},height={out_height} ! "
         pipeline = Gst.parse_launch(
             f"pipewiresrc path={params.unpack()[0]} do-timestamp=true keepalive-time=1000 ! "
-            f"videorate drop-only=true max-rate={FPS} ! videoconvert ! {scale}"
-            f"jpegenc quality={JPEG_QUALITY} ! appsink name=sink emit-signals=true max-buffers=1 drop=true sync=false"
+            # videoconvert pins raw system-memory video, so capture negotiates before any encoder is attached.
+            f"videorate drop-only=true max-rate={FPS} ! videoconvert ! tee name=tee allow-not-linked=true"
         )
-        pipeline.get_by_name("sink").connect("new-sample", self._sample)
         bus = pipeline.get_bus()
         bus.add_signal_watch()
-        bus.connect("message::error", lambda _b, m: log(f"capture error: {m.parse_error()[0].message}"))
-        with self.lock:
-            if self.session is None:
-                return
-            self.pipeline = pipeline
-        pipeline.set_state(Gst.State.PLAYING)
+        bus.connect("message::error", lambda _b, m: self._capture_error(pipeline, m))
+        try:
+            with self.lock:
+                if self.session is None:
+                    return
+                self.pipeline, self.tee = pipeline, pipeline.get_by_name("tee")
+                for key in self.wanted:
+                    self._attach(key)
+            pipeline.set_state(Gst.State.PLAYING)
+        except Exception as e:  # noqa: BLE001 - a capture that cannot start closes the clients
+            log(f"capture failed: {e}")
+            GLib.idle_add(self._capture_failed, pipeline)
 
-    def _sample(self, sink):
-        buffer = sink.emit("pull-sample").get_buffer()
-        ok, info = buffer.map(Gst.MapFlags.READ)
-        if ok:
-            self.on_frame(bytes(info.data))
-            buffer.unmap(info)
-        return Gst.FlowReturn.OK
+    def _capture_error(self, pipeline, message):
+        log(f"capture error: {message.parse_error()[0].message}")
+        GLib.idle_add(self._capture_failed, pipeline)
+
+    def _capture_failed(self, pipeline):
+        with self.lock:
+            current = self.pipeline is pipeline
+        if current:
+            self.stop()
+            self.on_closed()
+        return False
+
+    def set_branches(self, wanted):
+        """Makes the running encoders exactly the wanted (codec, width, height) keys."""
+        with self.lock:
+            self.wanted = set(wanted)
+            if self.pipeline is None:
+                return
+            for key in [k for k in self.branches if k not in self.wanted]:
+                self._detach(key)
+            for key in self.wanted:
+                if key not in self.branches:
+                    self._attach(key)
+
+    def _attach(self, key):
+        branch = Branch(key, self.on_frame)
+        self.pipeline.add(branch.bin)
+        branch.pad = self.tee.request_pad_simple("src_%u")
+        if branch.pad.link(branch.bin.get_static_pad("sink")) != Gst.PadLinkReturn.OK:
+            raise RuntimeError(f"cannot link the encoder for {key}")
+        branch.bin.sync_state_with_parent()
+        self.branches[key] = branch
+
+    def _detach(self, key):
+        branch, pipeline, tee = self.branches.pop(key), self.pipeline, self.tee
+
+        def unlink(pad, _info):
+            pad.unlink(branch.bin.get_static_pad("sink"))
+            tee.release_request_pad(pad)
+            GLib.idle_add(dispose)
+            return Gst.PadProbeReturn.REMOVE
+
+        def dispose():
+            branch.bin.set_state(Gst.State.NULL)
+            pipeline.remove(branch.bin)
+            return False
+
+        branch.pad.add_probe(Gst.PadProbeType.IDLE, unlink)
+
+    def force_keyframe(self, key):
+        with self.lock:
+            branch = self.branches.get(key)
+        if branch is not None:
+            branch.force_keyframe()
+        return False
 
     def pointer(self, x, y):
         with self.lock:
@@ -238,8 +460,13 @@ class Desktop:
         except (GLib.Error, OSError) as e:
             log(f"clipboard read failed: {e}")
             return
-        if 0 < len(data) <= MAX_PAYLOAD:
-            self.on_clip(data)
+        if not 0 < len(data) <= MAX_PAYLOAD:
+            return
+        try:
+            data.decode("utf-8")
+        except UnicodeDecodeError:
+            return
+        self.on_clip(data)
 
     def _transfer(self, _bus, _sender, _path, _iface, _signal, params):
         _mime, serial = params.unpack()
@@ -263,9 +490,16 @@ class Client:
         self.sock = sock
         self.address = f"{address[0]}:{address[1]}"
         self.clipboard = False
+        self.codec = JPEG
+        self.max_width = 0
+        self.max_height = 0
+        self.key = None
         self.cond = threading.Condition()
         self.control = []
         self.frame = None
+        self.frames = collections.deque()
+        self.waiting_key = True
+        self.forced = time.monotonic()
         self.closed = False
         self.deadline = None
 
@@ -291,25 +525,63 @@ class Client:
             self.control.append(message)
             self.cond.notify()
 
-    def offer(self, jpeg):
-        """Queue a frame, replacing one the writer has not sent yet."""
+    def retarget(self, key):
+        """Points the client at another encoder; whatever it had queued belongs to the old one."""
         with self.cond:
-            self.frame = jpeg
+            self.key = key
+            self.frame = None
+            self.frames.clear()
+            self.waiting_key = True
+            self.forced = time.monotonic()
+
+    def offer(self, message, keyframe):
+        """Queues a frame message; true when the client now needs its encoder to emit a keyframe.
+
+        jpeg keeps only the newest frame. h264 and hevc drop every frame from the first one that
+        could not be sent in time until the next keyframe, which supersedes whatever is still queued.
+        """
+        with self.cond:
+            if self.closed:
+                return False
+            if self.codec == JPEG:
+                self.frame = message
+                self.cond.notify()
+                return False
+            now = time.monotonic()
+            if self.waiting_key:
+                if not keyframe:
+                    if now - self.forced < 1.0:
+                        return False
+                    self.forced = now
+                    return True
+                self.waiting_key = False
+                self.frames.clear()
+            elif keyframe:
+                self.frames.clear()
+            elif self.frames and now - self.frames[0][0] > MAX_FRAME_LAG:
+                self.waiting_key = True
+                self.forced = now
+                return True
+            self.frames.append((now, message))
             self.cond.notify()
+            return False
 
     def write(self):
         try:
             while True:
                 with self.cond:
-                    self.cond.wait_for(lambda: self.control or self.frame or self.closed)
+                    self.cond.wait_for(lambda: self.control or self.frame or self.frames or self.closed)
                     if self.closed:
                         return
                     control, self.control = self.control, []
                     frame, self.frame = self.frame, None
+                    queued = self.frames.popleft()[1] if self.frames else None
                 for message in control:
                     self.sock.sendall(message)
                 if frame:
-                    self.sock.sendall(packet(FRAME, frame))
+                    self.sock.sendall(frame)
+                if queued:
+                    self.sock.sendall(queued)
         except OSError:
             self.close()
 
@@ -324,17 +596,45 @@ class Client:
         self.sock.close()
 
 
+def parse_hello(body):
+    """Returns (max_width, max_height, codecs, pin bytes) or raises Malformed."""
+    if len(body) < 6:
+        raise Malformed
+    flags, max_width, max_height, count = struct.unpack(">BHHB", body[:6])
+    if flags & ~1 or count > MAX_CODECS or len(body) < 6 + count or len(body) - 6 - count > MAX_PIN:
+        raise Malformed
+    codecs = list(body[6:6 + count])
+    pin = body[6 + count:]
+    if any(codec > HEVC for codec in codecs):
+        raise Malformed
+    try:
+        pin.decode("utf-8")
+    except UnicodeDecodeError:
+        raise Malformed from None
+    return max_width, max_height, codecs, pin
+
+
+def text_of(body):
+    if len(body) > MAX_TEXT:
+        raise Malformed
+    try:
+        return body.decode("utf-8")
+    except UnicodeDecodeError:
+        raise Malformed from None
+
+
 class Server:
     def __init__(self, pin):
         self.pin = pin.encode()
         self.lock = threading.Lock()
         self.clients = set()
         self.failures = 0
-        self.last_frame = None
+        self.last_jpeg = {}
         self.last_clip = None
         self.buttons = set()
         self.keys = set()
         self.scroll = [0.0, 0.0]
+        self.display_ids = {}
         self.session_lock = threading.Lock()
         self.desktop = Desktop(self.frame, self.clip, self.drop_all)
 
@@ -356,6 +656,7 @@ class Server:
                 continue
             try:
                 sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, SEND_BUFFER)
                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
                 sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 10)
                 sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 5)
@@ -365,12 +666,14 @@ class Server:
                 continue
             threading.Thread(target=self.serve, args=(Client(sock, address),), daemon=True).start()
 
-    def frame(self, jpeg):
+    def frame(self, key, keyframe, pts, data):
+        message = struct.pack(">BIBQ", FRAME, 9 + len(data), 1 if keyframe else 0, pts) + data
         with self.lock:
-            self.last_frame = jpeg
-            clients = list(self.clients)
-        for c in clients:
-            c.offer(jpeg)
+            if key[0] == JPEG:
+                self.last_jpeg[key] = message
+            clients = [c for c in self.clients if c.key == key]
+        if any([c.offer(message, keyframe) for c in clients]):
+            GLib.idle_add(self.desktop.force_keyframe, key)
 
     def clip(self, data):
         with self.lock:
@@ -386,8 +689,9 @@ class Server:
             kind, body = c.read()
             if kind != HELLO:
                 return
+            c.max_width, c.max_height, codecs, pin = parse_hello(body)
             with self.lock:
-                good = self.failures < MAX_AUTH_FAILURES and secrets.compare_digest(body, self.pin)
+                good = self.failures < MAX_AUTH_FAILURES and secrets.compare_digest(pin, self.pin)
                 if not good:
                     self.failures += 1
                     failures = self.failures
@@ -398,33 +702,74 @@ class Server:
                 return
             c.deadline = None
             c.sock.settimeout(None)
+            c.codec = next((codec for codec in codecs if codec in ENCODERS), JPEG)
             threading.Thread(target=c.write, daemon=True).start()
-            c.send(packet(OK))
+            c.send(packet(OK, bytes([c.codec, 0])))
             joined = True
             self.join(c)
             while True:
                 self.handle(c, *c.read())
-        except (OSError, EOFError, struct.error):
+        except (OSError, EOFError, struct.error, Malformed):
             pass
         finally:
             c.close()
             if joined:
                 self.leave(c)
 
+    def display_list(self):
+        """The displays with their wire ids, which stay the same for a connector while the host runs."""
+        displays = self.desktop.displays()[:MAX_DISPLAYS]
+        for d in displays:
+            d["id"] = self.display_ids.setdefault(d["connector"], len(self.display_ids))
+        return displays
+
+    def displays_message(self):
+        displays = self.display_list()
+        selected = self.display_ids.setdefault(self.desktop.connector, len(self.display_ids))
+        body = struct.pack(">IB", selected, len(displays))
+        for d in displays:
+            name = d["name"].encode("utf-8")[:MAX_DISPLAY_NAME].decode("utf-8", "ignore").encode("utf-8")
+            body += struct.pack(">IHHBB", d["id"], d["width"], d["height"], 1 if d["primary"] else 0, len(name)) + name
+        return packet(DISPLAYS, body)
+
+    def key_for(self, c):
+        width, height = fit(self.desktop.size, c.max_width, c.max_height)
+        return c.codec, width, height
+
+    def wanted_keys(self):
+        with self.lock:
+            return {c.key for c in self.clients if c.key is not None}
+
     def join(self, c):
         log(f"client connected {c.address}")
         with self.session_lock:
-            with self.lock:
-                self.clients.add(c)
-                frame = self.last_frame
-            if frame:
-                c.offer(frame)
             try:
                 self.desktop.start()
+                key = self.key_for(c)
+                c.retarget(key)
+                c.send(self.displays_message())
+                with self.lock:
+                    shared = any(o.key == key for o in self.clients)
+                    self.clients.add(c)
+                    last = self.last_jpeg.get(key)
+                self.desktop.set_branches(self.wanted_keys())
+                if last:
+                    c.offer(last, True)
+                elif shared:
+                    self.desktop.force_keyframe(key)
             except Exception as e:  # noqa: BLE001 - whatever went wrong, this client must not stay half-joined
                 log(f"session failed: {e}")
-                self.desktop.stop()
                 c.close()
+
+    def release_input(self):
+        with self.lock:
+            buttons, self.buttons = self.buttons, set()
+            keys, self.keys = self.keys, set()
+            self.scroll = [0.0, 0.0]
+        for button in buttons:
+            self.desktop.notify("NotifyPointerButton", "(ib)", BUTTONS[button], False)
+        for code in keys:
+            self.desktop.notify("NotifyKeyboardKeycode", "(ub)", code, False)
 
     def leave(self, c):
         log(f"client disconnected {c.address}")
@@ -432,32 +777,65 @@ class Server:
             with self.lock:
                 self.clients.discard(c)
                 last = not self.clients
-                buttons, self.buttons = self.buttons, set()
-                keys, self.keys = self.keys, set()
-                self.scroll = [0.0, 0.0]
-            for button in buttons:
-                self.desktop.notify("NotifyPointerButton", "(ib)", BUTTONS[button], False)
-            for code in keys:
-                self.desktop.notify("NotifyKeyboardKeycode", "(ub)", code, False)
+            self.release_input()
             if last:
                 self.desktop.stop()
                 with self.lock:
-                    self.last_frame = None
+                    self.last_jpeg = {}
                     self.last_clip = None
+            else:
+                self.desktop.set_branches(self.wanted_keys())
+
+    def select_display(self, display_id):
+        with self.session_lock:
+            connector = next((k for k, v in self.display_ids.items() if v == display_id), None)
+            if connector is None:
+                return
+            try:
+                if connector not in [d["connector"] for d in self.desktop.displays()]:
+                    return
+                moved = connector != self.desktop.connector
+                if moved:
+                    self.release_input()
+                    self.desktop.stop()
+                    self.desktop.start(connector)
+                    with self.lock:
+                        self.last_jpeg = {}
+                        clients = list(self.clients)
+                    for c in clients:
+                        c.retarget(self.key_for(c))
+                message = self.displays_message()
+                with self.lock:
+                    clients = list(self.clients)
+                for c in clients:
+                    c.send(message)
+                self.desktop.set_branches(self.wanted_keys())
+                if not moved:
+                    for key in self.wanted_keys():
+                        self.desktop.force_keyframe(key)
+            except Exception as e:  # noqa: BLE001 - a capture that cannot move closes the clients
+                log(f"display switch failed: {e}")
+                self.drop_all()
 
     def handle(self, c, kind, b):
-        if kind == POINTER and len(b) == 10:
+        if kind == POINTER:
+            if len(b) != 10:
+                raise Malformed
             action, button, x, y = struct.unpack(">BBff", b)
+            if action > 2 or button > 2:
+                raise Malformed
             if x == x and y == y:
                 self.desktop.pointer(x, y)
-            if action in (1, 2) and button in BUTTONS:
+            if action in (1, 2):
                 down = action == 1
                 with self.lock:
                     changed = (button not in self.buttons) if down else (button in self.buttons)
                     (self.buttons.add if down else self.buttons.discard)(button)
                 if changed:
                     self.desktop.notify("NotifyPointerButton", "(ib)", BUTTONS[button], down)
-        elif kind == SCROLL and len(b) == 8:
+        elif kind == SCROLL:
+            if len(b) != 8:
+                raise Malformed
             # Mutter counts wheel steps down and right as positive; Android counts up and right.
             for axis, (value, sign) in enumerate(zip(struct.unpack(">ff", b)[::-1], (-1, 1))):
                 if value != value or abs(value) > 100:
@@ -467,8 +845,12 @@ class Server:
                 if steps:
                     self.scroll[axis] -= steps
                     self.desktop.notify("NotifyPointerAxisDiscrete", "(ui)", axis, steps)
-        elif kind == KEY and len(b) == 5:
+        elif kind == KEY:
+            if len(b) != 5:
+                raise Malformed
             down, android = struct.unpack(">Bi", b)
+            if down > 1:
+                raise Malformed
             code = KEYMAP.get(android)
             if code is None:
                 return
@@ -477,8 +859,8 @@ class Server:
                     return
                 (self.keys.add if down else self.keys.discard)(code)
             self.desktop.notify("NotifyKeyboardKeycode", "(ub)", code, bool(down))
-        elif kind == TEXT and len(b) <= MAX_TEXT:
-            for ch in b.decode("utf-8", "replace"):
+        elif kind == TEXT:
+            for ch in text_of(b):
                 if ch == "\n":
                     self.desktop.notify("NotifyKeyboardKeycode", "(ub)", KEY_ENTER, True)
                     self.desktop.notify("NotifyKeyboardKeycode", "(ub)", KEY_ENTER, False)
@@ -490,14 +872,28 @@ class Server:
                 self.desktop.notify("NotifyKeyboardKeysym", "(ub)", keysym, True)
                 self.desktop.notify("NotifyKeyboardKeysym", "(ub)", keysym, False)
         elif kind == CLIP_SET:
+            text_of(b)
             if c.clipboard and b:
                 self.desktop.set_clipboard(b)
-        elif kind == CLIP_ENABLE and len(b) == 1:
+        elif kind == CLIP_ENABLE:
+            if len(b) != 1 or b[0] > 1:
+                raise Malformed
             c.clipboard = b[0] != 0
             with self.lock:
                 current = self.last_clip
             if c.clipboard and current:
                 c.send(packet(CLIP, current))
+        elif kind == REQUEST_KEYFRAME:
+            if b:
+                raise Malformed
+            if c.key is not None:
+                self.desktop.force_keyframe(c.key)
+        elif kind == SELECT_DISPLAY:
+            if len(b) != 4:
+                raise Malformed
+            self.select_display(struct.unpack(">I", b)[0])
+        else:
+            raise Malformed
 
 
 def main():
@@ -506,6 +902,7 @@ def main():
         print(f"{lan_address()}:{PORT}  PIN {pin}")
         return
     Gst.init(None)
+    probe_encoders()
     server = Server(pin)
     threading.Thread(target=server.listen, daemon=True).start()
     GLib.MainLoop().run()

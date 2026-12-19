@@ -1,6 +1,11 @@
 package dev.mote.client
 
+import dev.mote.protocol.Codec
+import dev.mote.protocol.Decode
+import dev.mote.protocol.FrameFlags
 import dev.mote.protocol.HEADER_BYTES
+import dev.mote.protocol.HostMessage
+import dev.mote.protocol.MAX_HOST_PAYLOAD
 import dev.mote.protocol.Msg
 import dev.mote.protocol.Pointer
 import dev.mote.protocol.Wire
@@ -13,18 +18,24 @@ import io.ktor.utils.io.ByteWriteChannel
 import io.ktor.utils.io.readFully
 import io.ktor.utils.io.writeFully
 import kotlin.concurrent.Volatile
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 
 const val MAX_CLIP_BYTES = 60_000
 private const val MAX_TEXT_CHARS = 1000
-private const val MAX_FRAME_BYTES = 16 shl 20
+private const val FRAME_HEADER_BYTES = 9
 private const val CONNECT_MILLIS = 5000L
 
 /** Why a connection ended. */
@@ -40,21 +51,62 @@ class Toggles {
 }
 
 /**
- * One connection to a host: one coroutine reads frames and another writes input. See PROTOCOL.md.
- * [onFrame] gets a JPEG as a buffer and its length, and must be done with the buffer when it returns.
+ * What this client tells the host in its hello. [codecs] are the [Codec] ids it can decode, most preferred first;
+ * jpeg is always understood. A [maxWidth] and [maxHeight] of 0 mean no limit.
+ */
+class Capabilities(
+    val codecs: List<Int> = emptyList(),
+    val wantCursor: Boolean = false,
+    val maxWidth: Int = 0,
+    val maxHeight: Int = 0,
+)
+
+/** Receives a connection's video on its reader thread. A blocking sink slows the host's sending, which is how it drops frames. */
+interface VideoSink {
+    /** The host accepted and chose [codec]; no frame comes before this. */
+    fun open(codec: Int) {}
+
+    /** One picture in the chosen codec. [buffer] is reused, so the data must be consumed before this returns. */
+    fun frame(keyframe: Boolean, ptsMicros: Long, buffer: ByteArray, offset: Int, length: Int)
+}
+
+/** Where a [Link] is. */
+sealed interface LinkState {
+    data object Connecting : LinkState
+
+    data class Open(val codec: Int, val cursorChannel: Boolean) : LinkState
+
+    data class Closed(val why: Failure) : LinkState
+}
+
+/**
+ * One connection to a host: one coroutine reads messages and another writes input. See PROTOCOL.md.
+ * The link owns its coroutines: [close] or the end of the connection cancels them, and [state] then ends in [LinkState.Closed].
  */
 class Link(
     private val host: String,
     private val port: Int,
     private val pin: String,
     private val toggles: Toggles,
-    private val onFrame: (ByteArray, Int) -> Unit,
-    private val onClipboard: (String) -> Unit,
-    private val onConnected: () -> Unit,
-    private val onClosed: (Failure) -> Unit,
+    private val capabilities: Capabilities,
+    private val video: VideoSink,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val outbox = Channel<ByteArray>(Channel.UNLIMITED)
+    private val clipChannel = Channel<String>(Channel.CONFLATED)
+    private val mutableState = MutableStateFlow<LinkState>(LinkState.Connecting)
+    private val mutableDisplays = MutableStateFlow<HostMessage.Displays?>(null)
+    private val mutableCursorShape = MutableStateFlow<HostMessage.CursorShape?>(null)
+    private val mutableCursorPosition = MutableStateFlow<HostMessage.CursorPos?>(null)
+
+    val state: StateFlow<LinkState> = mutableState.asStateFlow()
+
+    /** The host's clipboard each time it changes; only the newest is kept while nobody collects. */
+    val clips: Flow<String> = clipChannel.receiveAsFlow()
+
+    val displays: StateFlow<HostMessage.Displays?> = mutableDisplays.asStateFlow()
+    val cursorShape: StateFlow<HostMessage.CursorShape?> = mutableCursorShape.asStateFlow()
+    val cursorPosition: StateFlow<HostMessage.CursorPos?> = mutableCursorPosition.asStateFlow()
 
     @Volatile private var accepted = false
 
@@ -64,7 +116,7 @@ class Link(
     private var lastX = 0f
     private var lastY = 0f
 
-    /** Connects and runs until the host or [close] ends it; [onClosed] is then called once. */
+    /** Connects and runs until the host or [close] ends it; [state] then becomes [LinkState.Closed] once. */
     fun start() {
         scope.launch {
             var reason = Failure.Unreachable
@@ -79,7 +131,7 @@ class Link(
                 try {
                     coroutineScope {
                         val writer = launch { write(socket.openWriteChannel(autoFlush = false)) }
-                        send(Wire.hello(pin))
+                        send(Wire.hello(pin, capabilities.codecs, capabilities.wantCursor, capabilities.maxWidth, capabilities.maxHeight))
                         reason = read(socket.openReadChannel())
                         writer.cancel()
                     }
@@ -92,7 +144,7 @@ class Link(
             } finally {
                 selector.close()
                 close()
-                onClosed(reason)
+                mutableState.value = LinkState.Closed(reason)
             }
         }
     }
@@ -104,17 +156,44 @@ class Link(
             input.readFully(header)
             val type = header[0].toInt() and 0xFF
             val length = Wire.payloadLength(header)
-            if (length < 0 || length > MAX_FRAME_BYTES) return Failure.BadData
+            if (length < 0 || length > MAX_HOST_PAYLOAD) return Failure.BadData
             if (buffer.size < length) buffer = ByteArray(length)
             input.readFully(buffer, 0, length)
-            when (type) {
-                Msg.OK -> {
-                    accepted = true
-                    onConnected()
+            if (type == Msg.FRAME) {
+                if (!accepted || length < FRAME_HEADER_BYTES) return Failure.BadData
+                val flags = buffer[0].toInt() and 0xFF
+                if (flags and FrameFlags.KEYFRAME.inv() != 0) return Failure.BadData
+                var pts = 0L
+                for (i in 1..8) pts = (pts shl 8) or (buffer[i].toLong() and 0xFF)
+                try {
+                    video.frame(flags and FrameFlags.KEYFRAME != 0, pts, buffer, FRAME_HEADER_BYTES, length - FRAME_HEADER_BYTES)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    return Failure.BadData
                 }
-                Msg.DENIED -> return Failure.WrongPin
-                Msg.CLIP -> onClipboard(buffer.decodeToString(0, length))
-                Msg.FRAME -> onFrame(buffer, length)
+                continue
+            }
+            val message = Decode.host(type, buffer, length) ?: return Failure.BadData
+            if (message is HostMessage.Denied) return if (accepted) Failure.BadData else Failure.WrongPin
+            if (message is HostMessage.Ok) {
+                if (accepted || (message.codec != Codec.JPEG && message.codec !in capabilities.codecs)) return Failure.BadData
+                if (message.cursorChannel && !capabilities.wantCursor) return Failure.BadData
+                accepted = true
+                video.open(message.codec)
+                mutableState.value = LinkState.Open(message.codec, message.cursorChannel)
+                continue
+            }
+            if (!accepted) return Failure.BadData
+            val cursorChannel = (mutableState.value as? LinkState.Open)?.cursorChannel == true
+            when (message) {
+                is HostMessage.Clip -> {
+                    val _ = clipChannel.trySend(message.text)
+                }
+                is HostMessage.Displays -> mutableDisplays.value = message
+                is HostMessage.CursorShape -> if (cursorChannel) mutableCursorShape.value = message else return Failure.BadData
+                is HostMessage.CursorPos -> if (cursorChannel) mutableCursorPosition.value = message else return Failure.BadData
+                else -> return Failure.BadData
             }
         }
     }
@@ -129,7 +208,7 @@ class Link(
     }
 
     private fun send(message: ByteArray) {
-        outbox.trySend(message)
+        val _ = outbox.trySend(message)
     }
 
     fun pointer(action: Int, button: Int, x: Float, y: Float) {
@@ -169,6 +248,12 @@ class Link(
     fun clipboard(text: String) = send(Wire.clipSet(text))
 
     fun clipboardEnable(on: Boolean) = send(Wire.clipEnable(on))
+
+    /** Asks for a keyframe, which a decoder needs after an error or a new surface. */
+    fun requestKeyframe() = send(Wire.requestKeyframe())
+
+    /** Switches the video and the pointer to the host display with [id], one of [displays]. */
+    fun selectDisplay(id: Int) = send(Wire.selectDisplay(id))
 
     fun close() {
         outbox.close()

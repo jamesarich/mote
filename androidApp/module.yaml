@@ -6,6 +6,7 @@ apply:
 dependencies:
   - //shared
   - $libs.androidx.activity.compose
+  - $libs.kotlinx.coroutines.android
 
 settings:
   compose: enabled
