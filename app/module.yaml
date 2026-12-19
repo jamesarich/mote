@@ -2,6 +2,6 @@ product: android/app
 
 settings:
   android:
-    applicationId: dev.xrdesk.client
-    namespace: dev.xrdesk.client
+    applicationId: dev.mote.client
+    namespace: dev.mote.client
     minSdk: 26

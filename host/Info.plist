@@ -3,11 +3,11 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleIdentifier</key>
-    <string>dev.xrdesk.host</string>
+    <string>dev.mote.host</string>
     <key>CFBundleExecutable</key>
-    <string>xrdesk</string>
+    <string>mote</string>
     <key>CFBundleName</key>
-    <string>XRDesk</string>
+    <string>Mote</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>

@@ -1,4 +1,4 @@
-# XRDesk
+# Mote
 
 View and control a Mac from an Android headset or tablet over the LAN.
 
@@ -9,17 +9,17 @@ View and control a Mac from an Android headset or tablet over the LAN.
 
 ```sh
 host/build.sh
-open host/build/XRDesk.app
+open host/build/Mote.app
 ```
 
-Grant XRDesk both Screen Recording and Accessibility in System Settings → Privacy & Security, then quit and reopen it. The menu shows the address and PIN. Capture runs only while a client is connected. The log is `~/Library/Logs/xrdesk.log`.
+Grant Mote both Screen Recording and Accessibility in System Settings → Privacy & Security, then quit and reopen it. The menu shows the address and PIN. Capture runs only while a client is connected. The log is `~/Library/Logs/mote.log`.
 
 ## Client
 
 ```sh
 ./kotlin build
 adb install -r -g build/tasks/_app_buildAndroidDebug/gradle-project-debug.apk
-adb shell am start -n dev.xrdesk.client/.MainActivity -e host <mac-ip> -e pin <pin>
+adb shell am start -n dev.mote.client/.MainActivity -e host <mac-ip> -e pin <pin>
 ```
 
 The `host` and `pin` extras are saved, so later launches connect on their own. Without them the app asks for both.

@@ -5,7 +5,7 @@
 
     <application
             android:allowBackup="false"
-            android:label="XRDesk"
+            android:label="Mote"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
         <activity
                 android:name=".MainActivity"

@@ -37,7 +37,7 @@ enum Msg {
 }
 
 let logURL = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
-    .appendingPathComponent("Logs/xrdesk.log")
+    .appendingPathComponent("Logs/mote.log")
 
 func log(_ s: String) {
     let line = Data("\(ISO8601DateFormatter().string(from: Date())) \(s)\n".utf8)
@@ -220,7 +220,7 @@ final class FrameSink: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Se
 /// Runs the capture stream only while a client is connected.
 actor Capture {
     let sink = FrameSink()
-    private let queue = DispatchQueue(label: "xrdesk.capture")
+    private let queue = DispatchQueue(label: "mote.capture")
     private var stream: SCStream?
     private var want = false
     private var busy = false
@@ -251,7 +251,7 @@ actor Capture {
     private func start() async throws -> SCStream {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) ?? content.displays.first else {
-            throw NSError(domain: "xrdesk", code: 1, userInfo: [NSLocalizedDescriptionKey: "no display"])
+            throw NSError(domain: "mote", code: 1, userInfo: [NSLocalizedDescriptionKey: "no display"])
         }
         let filter = SCContentFilter(display: display, excludingWindows: [])
         let pixels = Int(Float(display.width) * filter.pointPixelScale)
@@ -281,7 +281,7 @@ final class Client {
 }
 
 final class Server {
-    private let q = DispatchQueue(label: "xrdesk.server")
+    private let q = DispatchQueue(label: "mote.server")
     private let pin: String
     private var listener: NWListener?
     private var clients: [ObjectIdentifier: Client] = [:]
@@ -489,8 +489,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         log("started on \(lanAddress()):\(port), screen recording \(screen ? "granted" : "missing"), accessibility \(control ? "granted" : "missing")")
 
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.image = NSImage(systemSymbolName: "visionpro", accessibilityDescription: "XRDesk")
-            ?? NSImage(systemSymbolName: "display", accessibilityDescription: "XRDesk")
+        item.button?.image = NSImage(systemSymbolName: "visionpro", accessibilityDescription: "Mote")
+            ?? NSImage(systemSymbolName: "display", accessibilityDescription: "Mote")
         let menu = NSMenu()
         menu.addItem(withTitle: "\(lanAddress()):\(port)", action: nil, keyEquivalent: "")
         menu.addItem(withTitle: "PIN \(pin)", action: nil, keyEquivalent: "")
@@ -498,7 +498,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if !screen { menu.addItem(withTitle: "Screen Recording not granted", action: nil, keyEquivalent: "") }
         if !control { menu.addItem(withTitle: "Accessibility not granted", action: nil, keyEquivalent: "") }
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit XRDesk", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(withTitle: "Quit Mote", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
 
         server = Server(pin: pin)

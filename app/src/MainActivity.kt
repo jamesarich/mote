@@ -1,4 +1,4 @@
-package dev.xrdesk.client
+package dev.mote.client
 
 import android.app.Activity
 import android.content.ClipData
@@ -81,12 +81,12 @@ class Link(
     @Volatile private var closed = false
 
     fun start() {
-        thread(name = "xrdesk-read") {
+        thread(name = "mote-read") {
             var reason = "Disconnected"
             try {
                 socket.tcpNoDelay = true
                 socket.connect(InetSocketAddress(host, port), 5000)
-                thread(name = "xrdesk-write") { write() }
+                thread(name = "mote-write") { write() }
                 send(MSG_HELLO, pin.toByteArray())
                 reason = read()
             } catch (e: Exception) {
@@ -307,7 +307,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        // `adb shell am start -n dev.xrdesk.client/.MainActivity -e host <ip> -e pin <pin>` skips typing in the headset.
+        // `adb shell am start -n dev.mote.client/.MainActivity -e host <ip> -e pin <pin>` skips typing in the headset.
         intent.getStringExtra("host")?.let { prefs.edit().putString("host", it).apply() }
         intent.getStringExtra("pin")?.let { prefs.edit().putString("pin", it).apply() }
 
@@ -318,7 +318,7 @@ class MainActivity : Activity() {
             setText(prefs.getString("host", ""))
         }
         pinField = EditText(this).apply {
-            hint = "PIN from the XRDesk menu"
+            hint = "PIN from the Mote menu"
             inputType = InputType.TYPE_CLASS_NUMBER
             setText(prefs.getString("pin", ""))
         }
@@ -436,7 +436,7 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     if (link === mine && Settings.clipboard) {
                         lastClip = text
-                        clips.setPrimaryClip(ClipData.newPlainText("XRDesk", text))
+                        clips.setPrimaryClip(ClipData.newPlainText("Mote", text))
                     }
                 }
             },
