@@ -1,74 +1,68 @@
+<p align="center"><img src="brand/mote.svg" width="96" alt="Mote"></p>
+
 # Mote
 
-View and control your computers from an Android headset or tablet, or from another computer, over the LAN. Each host opens as its own panel or window, so several can sit side by side.
+**Your computers, on any screen.** A small remote desktop for your own network: start a host on a computer, open it from a headset, tablet, phone or another computer. Each host gets its own panel or window, so several sit side by side.
 
-- `host-mac/` is a menu-bar Mac app: ScreenCaptureKit capture, VideoToolbox H.264 and HEVC, input injected with `CGEvent`.
-- `host-linux/` is a Python service for GNOME on Wayland, through Mutter's RemoteDesktop and ScreenCast D-Bus API, with GStreamer encoders.
-- `hostApp/` is a JVM host for Windows and X11 desktops, on `java.awt.Robot`. `server/` holds the host rules it runs on, with tests against `PROTOCOL.md`.
-- `protocol/` is the wire format as a pure-Kotlin module, with tests against `PROTOCOL.md`.
-- `shared/` is the client every app uses: the Compose UI with Material 3 Expressive, the host list, the connection and the session logic, as a Kotlin Multiplatform module. Its text is in `shared/composeResources`.
-- `androidApp/` is the Android app, shown as 2D panels on Android XR.
-- `desktopApp/` is the same client for Mac, Linux and Windows, one window per host.
-- `iosApp/` is the same client for iPhone and iPad, one session at a time.
-- `PROTOCOL.md` is the wire format the hosts and the app share.
+## 1. Start a host
 
-## Mac host
+Each host prints its address and a 6-digit PIN.
 
-```sh
-host-mac/build.sh
-open host-mac/build/Mote.app
-```
+| Computer | Command |
+| --- | --- |
+| Mac | `host-mac/build.sh && open host-mac/build/Mote.app` |
+| Linux, GNOME on Wayland | `host-linux/install.sh` |
+| Windows, Linux on X11 | `./kotlin run -m hostApp` |
 
-Grant Mote both Screen Recording and Accessibility in System Settings → Privacy & Security, allow it in the firewall's incoming-connections dialog, then quit and reopen it. The menu shows the address and PIN. The log is `~/Library/Logs/mote.log`.
+- **Mac:** allow Screen Recording and Accessibility when asked, then reopen Mote. The address and PIN are in its menu-bar item, which also says if a permission is missing.
+- **GNOME:** installs a user service that starts with your session. `host-linux/mote.py pin` prints the address and PIN again.
 
-## Linux host
+## 2. Open a client
 
-```sh
-host-linux/install.sh
-```
+| Device | Command |
+| --- | --- |
+| Android, Android XR | `./kotlin build -m androidApp`, then `adb install -g build/tasks/_androidApp_buildAndroidDebug/gradle-project-debug.apk` |
+| Mac, Linux, Windows | `./kotlin run -m desktopApp` |
+| iPhone, iPad | `./kotlin build -m iosApp` (builds; not yet run on a device) |
 
-This installs and starts a systemd user service and prints the address and PIN; `host-linux/mote.py pin` prints them again. It needs the system Python with GObject and GStreamer's PipeWire plugin, which a GNOME desktop already has. GNOME shows its screen-sharing indicator while a client is connected. The log is `journalctl --user -u mote`.
+Choose **Add host**, enter a name, the address and the PIN, then open it.
 
-## Windows and X11 host
+To skip the form, the desktop client takes `-- --host <ip> --pin <pin> --name <name>`, and a debug Android build takes `adb shell am start -n dev.mote.client/.MainActivity -e host <ip> -e pin <pin> -e name <name>`.
 
-```sh
-./kotlin run -m hostApp
-./kotlin run -m hostApp -- pin
-```
+## In a session
 
-The first form serves this desktop and prints the address and PIN; the second prints them and exits. It refuses to start on a Wayland session, where the Linux host is the one to use. It sends JPEG only.
+The button at the top opens the toolbar:
 
-## Android client
+- **Mouse** and **Keyboard input** stop that input from reaching the host.
+- **Clipboard sync** copies text both ways, up to 60 kB.
+- **On-screen keyboard** (Android, iOS) types text. Shortcuts need a hardware keyboard.
+- **Switch display** appears when the host has more than one.
 
-```sh
-./kotlin build
-adb install -r -g build/tasks/_androidApp_buildAndroidDebug/gradle-project-debug.apk
-adb shell am start -n dev.mote.client/.MainActivity -e host <ip> -e pin <pin> -e name <name>
-```
-
-The launcher is the host list: add a host by name, address and PIN, then tap it to open its panel. A host can be edited, and removed with an undo. In a debug build the `am start` extras save a host and open it without typing in the headset.
-
-In a session, the button at the top opens a toolbar with:
-
-- Mouse and Keyboard input, which stop pointer or keyboard input from reaching the host.
-- Clipboard sync, which syncs text both ways. A host's clipboard reaches the headset when it changes, and the headset's reaches a host when that host's panel has focus. Text over 60 kB is not sent.
-- On-screen keyboard, which types text, so shortcuts need a hardware keyboard.
-
-A panel that loses its host says why and offers Reconnect. After a refused PIN it waits for the PIN to be corrected in the host list instead of trying again.
-
-## Desktop client
-
-```sh
-./kotlin run -m desktopApp
-./kotlin run -m desktopApp -- --host <ip> --pin <pin> --name <name>
-```
-
-The second form saves a host and opens it. Hosts and toggles are kept in the user's Java preferences. There is no on-screen keyboard button; the computer's own keyboard types into the host.
+A panel that loses its host says why and offers Reconnect. After a refused PIN it waits for you to correct the PIN in the host list.
 
 ## Limits
 
-- The stream and the clipboard are not encrypted and the PIN is the only check: use it on a network you trust. Ten wrong PINs lock connections until the host restarts.
-- Capture runs only while a client is connected, and covers one display at a time. A host with several displays lists them, and the toolbar gains a display picker.
-- Video is H.264 or HEVC when both ends have it, JPEG otherwise. The Mac host encodes both; the Linux host encodes what its GStreamer install has an encoder for. Android decodes both; the desktop and iOS clients and the JVM host use JPEG.
-- With H.264 or HEVC from the Mac host the pointer is sent beside the video and drawn by the client.
-- The Mac host does not send clipboard entries a password manager marks concealed. The Linux host has no such filter.
+- Nothing is encrypted and the PIN is the only check. Use it on a network you trust. Ten wrong PINs lock a host until it restarts.
+- Video is H.264 or HEVC when both ends have it, JPEG otherwise. The Mac host encodes both, the GNOME host encodes what its GStreamer has, and the JVM host sends JPEG. Android decodes both; the desktop and iOS clients take JPEG.
+- A host captures only while a client is connected, one display at a time.
+- The Mac host skips clipboard entries a password manager marks concealed. The other hosts do not.
+
+## Logs
+
+- Mac: `~/Library/Logs/mote.log`
+- GNOME: `journalctl --user -u mote`
+
+## Layout
+
+| Path | What it is |
+| --- | --- |
+| `PROTOCOL.md` | the wire format |
+| `protocol/` | the wire format in Kotlin, tested against `PROTOCOL.md` |
+| `shared/` | the client: UI, host list, connection and session |
+| `androidApp/`, `desktopApp/`, `iosApp/` | the client apps |
+| `host-mac/`, `host-linux/` | the Mac and GNOME hosts |
+| `server/`, `hostApp/` | the host rules in Kotlin, and the JVM host built on them |
+| `brand/` | the mark, colors and tagline |
+| `notes/` | build rules and parked plans |
+
+Built with the [Kotlin Toolchain](https://kotlin-toolchain.org): `./kotlin build`, `./kotlin test`.

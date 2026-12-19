@@ -14,17 +14,17 @@ private fun fail(message: String): Nothing {
 
 /** Hosts this desktop for Mote clients. `pin` prints the address and PIN and exits. */
 fun main(args: Array<String>) {
-    if (System.getenv("XDG_SESSION_TYPE") == "wayland") {
-        fail("this is a Wayland session, which this host cannot capture or drive. Use an X11 session, or host-linux/mote.py on GNOME.")
-    }
-    if (GraphicsEnvironment.isHeadless()) {
-        fail("there is no display to share (headless Java). Run it inside the desktop session you want to share.")
-    }
     val pin = Pin.load()
     val address = "${Pin.lanAddress()}:$DEFAULT_PORT"
     if (args.firstOrNull() == "pin") {
         println("$address  PIN $pin")
         return
+    }
+    if (System.getenv("XDG_SESSION_TYPE") == "wayland") {
+        fail("this is a Wayland session, which this host cannot capture or drive. Use an X11 session, or host-linux/mote.py on GNOME.")
+    }
+    if (GraphicsEnvironment.isHeadless()) {
+        fail("there is no display to share (headless Java). Run it inside the desktop session you want to share.")
     }
     val displays = AwtDisplays()
     val clipboard = AwtClipboard()

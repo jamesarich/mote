@@ -1,4 +1,4 @@
-// Draws the app icon as a 1024 px PNG: `swift icon.swift out.png`. The Android icon in app/res uses the same shapes.
+// Draws the mark in brand/mote.svg as a 1024 px PNG: `swift icon.swift out.png`. `--bleed` fills the square, as iOS wants.
 import AppKit
 
 func color(_ hex: Int) -> NSColor {
@@ -11,7 +11,11 @@ let rep = NSBitmapImageRep(
 NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
 
 color(0x101826).setFill()
-NSBezierPath(roundedRect: NSRect(x: 100, y: 100, width: 824, height: 824), xRadius: 185, yRadius: 185).fill()
+if CommandLine.arguments.contains("--bleed") {
+    NSRect(x: 0, y: 0, width: 1024, height: 1024).fill()
+} else {
+    NSBezierPath(roundedRect: NSRect(x: 100, y: 100, width: 824, height: 824), xRadius: 185, yRadius: 185).fill()
+}
 
 let screen = NSBezierPath(roundedRect: NSRect(x: 262, y: 342, width: 500, height: 340), xRadius: 56, yRadius: 56)
 screen.lineWidth = 34

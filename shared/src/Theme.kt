@@ -11,8 +11,9 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
-/** The amber mote from the app icon. */
+/** The mote and the ground of the mark in brand/mote.svg. */
 private val MoteAmber = Color(0xFFFFB347)
+private val MoteNavy = Color(0xFF101826)
 
 private val Dark = darkColorScheme(
     primary = MoteAmber,
@@ -27,15 +28,15 @@ private val Dark = darkColorScheme(
     onTertiary = Color(0xFF00382F),
     tertiaryContainer = Color(0xFF005045),
     onTertiaryContainer = Color(0xFFABF2E0),
-    background = Color(0xFF0F131B),
+    background = MoteNavy,
     onBackground = Color(0xFFE1E2EB),
-    surface = Color(0xFF0F131B),
+    surface = MoteNavy,
     onSurface = Color(0xFFE1E2EB),
     surfaceVariant = Color(0xFF434750),
     onSurfaceVariant = Color(0xFFC4C6D1),
     outline = Color(0xFF8D909A),
     outlineVariant = Color(0xFF434750),
-    surfaceDim = Color(0xFF0F131B),
+    surfaceDim = MoteNavy,
     surfaceBright = Color(0xFF353942),
     surfaceContainerLowest = Color(0xFF0A0E15),
     surfaceContainerLow = Color(0xFF171B23),

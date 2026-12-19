@@ -116,7 +116,7 @@ class HostServer(
 
     @Volatile private var lastGiven: String? = null
 
-    /** Listens on [host]:[port] until cancelled; [onBound] gets the port actually bound. */
+    /** Listens on [host]:[port] until canceled; [onBound] gets the port actually bound. */
     suspend fun run(host: String, port: Int, onBound: (Int) -> Unit = {}) {
         val selector = SelectorManager(Dispatchers.Default)
         var server: ServerSocket? = null

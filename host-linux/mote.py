@@ -166,7 +166,8 @@ def probe_encoders():
                 ENCODERS[codec] = encoder
                 break
             log(f"{encoder.name} does not start")
-    log("encoders: " + ", ".join(f"{codec}={e.name}" for codec, e in sorted(ENCODERS.items())))
+    names = {JPEG: "jpeg", H264: "h264", HEVC: "hevc"}
+    log("video: " + ", ".join(f"{names[codec]} ({e.name})" for codec, e in sorted(ENCODERS.items())))
 
 
 def fit(size, max_width, max_height):

@@ -21,6 +21,9 @@ import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.swing.Swing
+import dev.mote.resources.Res
+import dev.mote.resources.mote_mark
+import org.jetbrains.compose.resources.painterResource
 
 private object AwtClipboard : LocalClipboard {
     override fun read(): String? = runCatching {
@@ -55,6 +58,7 @@ fun SessionWindow(host: Host, settings: Settings, onClose: () -> Unit, onHostLis
     Window(
         onCloseRequest = onClose,
         title = host.name,
+        icon = painterResource(Res.drawable.mote_mark),
         state = rememberWindowState(size = DpSize(1280.dp, 800.dp)),
         onPreviewKeyEvent = { event ->
             val down = when (event.type) {

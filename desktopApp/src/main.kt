@@ -14,7 +14,9 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import dev.mote.resources.Res
 import dev.mote.resources.app_name
+import dev.mote.resources.mote_mark
 import java.util.prefs.Preferences
+import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 /** [Settings] in the user's Java preferences, under one node per [name]. */
@@ -51,6 +53,7 @@ fun main(args: Array<String>) {
         Window(
             onCloseRequest = ::exitApplication,
             title = stringResource(Res.string.app_name),
+            icon = painterResource(Res.drawable.mote_mark),
             state = rememberWindowState(size = DpSize(520.dp, 640.dp)),
         ) {
             // A session that asks for the host list brings this window forward.
