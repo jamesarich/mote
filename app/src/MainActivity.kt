@@ -3,6 +3,7 @@ package dev.mote.client
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.os.Bundle
 import android.text.InputType
 import android.widget.Button
@@ -72,8 +73,10 @@ class MainActivity : Activity() {
     }
 
     // `adb shell am start -n dev.mote.client/.MainActivity -e host <ip> -e pin <pin> [-e name <name>]`
-    // saves a host and opens it, which skips typing in the headset.
+    // saves a host and opens it, which skips typing in the headset. Debug builds only: the launcher is
+    // exported, and no other app should be able to point the headset at a host of its choosing.
     private fun openFromIntent(intent: Intent) {
+        if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) return
         val address = intent.getStringExtra("host") ?: return
         val host = host(intent.getStringExtra("name") ?: address, address, intent.getStringExtra("pin").orEmpty()) ?: return
         intent.removeExtra("host")
@@ -83,7 +86,7 @@ class MainActivity : Activity() {
     }
 
     private fun host(name: CharSequence, address: CharSequence, pin: CharSequence): Host? {
-        val clean = listOf(name, address, pin).map { it.toString().replace('\t', ' ').trim() }
+        val clean = listOf(name, address, pin).map { it.toString().replace(Regex("[\\t\\n\\r]"), " ").trim() }
         if (clean[1].isEmpty() || clean[2].isEmpty()) return null
         return Host(clean[0].ifEmpty { clean[1] }, clean[1], clean[2])
     }

@@ -23,6 +23,7 @@ class ScreenView(context: Context) : SurfaceView(context), SurfaceHolder.Callbac
     private val picture = RectF()
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
     private var button = 0
+    private var current: Bitmap? = null
 
     init {
         holder.addCallback(this)
@@ -32,14 +33,22 @@ class ScreenView(context: Context) : SurfaceView(context), SurfaceHolder.Callbac
 
     override fun surfaceCreated(holder: SurfaceHolder) = synchronized(lock) { ready = true }
 
-    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
+    // Hosts send a frame only when the screen changes, so a resized panel redraws the one it has.
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = synchronized(lock) { render() }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) = synchronized(lock) { ready = false }
 
-    /** Called on the reader thread, which owns [bitmap] until its next decode. */
-    fun draw(bitmap: Bitmap) {
-        synchronized(lock) {
-            if (!ready) return
+    /** Shows [bitmap] and returns the frame it replaces, which the reader thread may decode into again. */
+    fun show(bitmap: Bitmap): Bitmap? = synchronized(lock) {
+        val previous = current.takeIf { it !== bitmap }
+        current = bitmap
+        render()
+        previous
+    }
+
+    private fun render() {
+        val bitmap = current
+        if (ready && bitmap != null) {
             val canvas = holder.lockHardwareCanvas() ?: return
             try {
                 val scale = minOf(canvas.width.toFloat() / bitmap.width, canvas.height.toFloat() / bitmap.height)
@@ -98,10 +107,13 @@ class ScreenView(context: Context) : SurfaceView(context), SurfaceHolder.Callbac
     }
 
     private fun send(action: Int, e: MotionEvent) {
-        val r = picture
-        if (r.isEmpty) return
-        val x = ((e.x - r.left) / r.width()).coerceIn(0f, 1f)
-        val y = ((e.y - r.top) / r.height()).coerceIn(0f, 1f)
+        val x: Float
+        val y: Float
+        synchronized(lock) {
+            if (picture.isEmpty) return
+            x = ((e.x - picture.left) / picture.width()).coerceIn(0f, 1f)
+            y = ((e.y - picture.top) / picture.height()).coerceIn(0f, 1f)
+        }
         link?.pointer(action, button, x, y)
     }
 

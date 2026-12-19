@@ -31,6 +31,8 @@ class SessionActivity : Activity() {
     private val toggles = Toggles()
     private var link: Link? = null
     private var lastClip: String? = null
+    private var connected = false
+    private var denied = false
     private val prefs by lazy { getSharedPreferences("toggles", MODE_PRIVATE) }
     private val clips by lazy { getSystemService(ClipboardManager::class.java) }
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener { pushClipboard() }
@@ -55,13 +57,22 @@ class SessionActivity : Activity() {
             addView(status)
             addView(Button(context).apply {
                 text = "Reconnect"
-                setOnClickListener { connect() }
+                setOnClickListener {
+                    denied = false
+                    connect()
+                }
             })
         }
         val tools = LinearLayout(this).apply {
             visibility = View.GONE
-            addView(toggle("Mouse", "mouse") { toggles.mouse = it })
-            addView(toggle("Keys", "keys") { toggles.keys = it })
+            addView(toggle("Mouse", "mouse") {
+                if (!it) link?.releaseMouse()
+                toggles.mouse = it
+            })
+            addView(toggle("Keys", "keys") {
+                if (!it) link?.releaseKeys()
+                toggles.keys = it
+            })
             addView(toggle("Clipboard", "clipboard") {
                 toggles.clipboard = it
                 link?.clipboardEnable(it)
@@ -117,7 +128,7 @@ class SessionActivity : Activity() {
      */
     private fun pushClipboard() {
         val active = link ?: return
-        if (!toggles.clipboard || !hasWindowFocus()) return
+        if (!connected || !toggles.clipboard || !hasWindowFocus()) return
         val text = headsetClip() ?: return
         if (text.isEmpty() || text == lastClip || text.toByteArray().size > MAX_CLIP_BYTES) return
         lastClip = text
@@ -126,12 +137,19 @@ class SessionActivity : Activity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) pushClipboard()
+        if (hasFocus) {
+            pushClipboard()
+        } else {
+            // The ups for anything still held would go to whichever panel has focus next.
+            link?.releaseKeys()
+            link?.releaseMouse()
+        }
     }
 
     override fun onStart() {
         super.onStart()
-        connect()
+        // A wrong PIN counts toward the host's lockout, so only the Reconnect button retries it.
+        if (!denied) connect()
     }
 
     override fun onStop() {
@@ -143,12 +161,16 @@ class SessionActivity : Activity() {
         val address = host.address.substringBefore(':')
         val port = host.address.substringAfter(':', "").toIntOrNull() ?: DEFAULT_PORT
         link?.close()
+        connected = false
+        // Picks up a PIN or name corrected in the host list since this panel opened.
+        host = Hosts.load(this).firstOrNull { it.address == host.address } ?: host
+        title = host.name
         status.text = "Connecting to ${host.name}"
         notice.visibility = View.VISIBLE
         lateinit var mine: Link
         mine = Link(
             address, port, host.pin, toggles,
-            onFrame = screen::draw,
+            onFrame = screen::show,
             onClipboard = { text ->
                 runOnUiThread {
                     if (link === mine && toggles.clipboard) {
@@ -162,6 +184,7 @@ class SessionActivity : Activity() {
                     if (link === mine) {
                         // The host's clipboard wins at connect; only later headset copies go across.
                         if (hasWindowFocus()) lastClip = headsetClip()
+                        connected = true
                         mine.clipboardEnable(toggles.clipboard)
                         notice.visibility = View.GONE
                         bar.visibility = View.VISIBLE
@@ -174,6 +197,8 @@ class SessionActivity : Activity() {
                     if (link === mine) {
                         link = null
                         screen.link = null
+                        connected = false
+                        denied = reason == WRONG_PIN
                         status.text = "${host.name}: $reason"
                         notice.visibility = View.VISIBLE
                         bar.visibility = View.GONE

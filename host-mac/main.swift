@@ -234,6 +234,7 @@ actor Capture {
                 do { stream = try await start() } catch {
                     log("capture failed: \(error.localizedDescription)")
                     want = false
+                    sink.onStop?()
                 }
             } else {
                 try? await stream?.stopCapture()
@@ -290,6 +291,7 @@ final class Server {
     private let input = Input()
     private let capture = Capture()
     private var clipChange = -1 // main thread only
+    private let captureWanted = AsyncStream<Bool>.makeStream()
     var onCount: ((Int) -> Void)?
 
     /// Called on the main thread. Sends the Mac clipboard to subscribed clients when it changes,
@@ -323,6 +325,10 @@ final class Server {
     func start() throws {
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
+        tcp.enableKeepalive = true
+        tcp.keepaliveIdle = 10
+        tcp.keepaliveInterval = 5
+        tcp.keepaliveCount = 3
         let params = NWParameters(tls: nil, tcp: tcp)
         params.allowLocalEndpointReuse = true
         let l = try NWListener(using: params, on: NWEndpoint.Port(rawValue: port)!)
@@ -331,7 +337,14 @@ final class Server {
         l.start(queue: q)
         listener = l
         capture.sink.onFrame = { [unowned self] jpeg in self.q.async { self.broadcast(jpeg) } }
-        capture.sink.onStop = { [unowned self] in Task { await self.capture.stopped() } }
+        // Capture that stops or cannot start drops the clients, so they reconnect into a fresh stream.
+        capture.sink.onStop = { [unowned self] in
+            Task { await self.capture.stopped() }
+            self.q.async { for c in Array(self.clients.values) where c.authed { self.close(c) } }
+        }
+        Task { [capture, captureWanted] in
+            for await on in captureWanted.stream { await capture.set(on) }
+        }
     }
 
     private func accept(_ conn: NWConnection) {
@@ -368,6 +381,7 @@ final class Server {
     }
 
     private func handle(_ c: Client, _ type: UInt8, _ b: [UInt8]) {
+        guard clients[ObjectIdentifier(c)] != nil else { return }
         if !c.authed {
             guard type == Msg.hello else { return close(c) }
             let good = failures < maxAuthFailures && String(decoding: b, as: UTF8.self) == pin
@@ -448,7 +462,7 @@ final class Server {
     private func countChanged() {
         let n = clients.values.filter(\.authed).count
         if n == 0 { lastFrame = nil }
-        Task { await capture.set(n > 0) }
+        captureWanted.continuation.yield(n > 0)
         DispatchQueue.main.async { self.onCount?(n) }
     }
 }

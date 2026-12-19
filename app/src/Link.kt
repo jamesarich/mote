@@ -13,6 +13,7 @@ import kotlin.concurrent.thread
 
 const val DEFAULT_PORT = 7878
 const val MAX_CLIP_BYTES = 60_000
+const val WRONG_PIN = "Wrong PIN"
 private const val MSG_HELLO = 1
 private const val MSG_POINTER = 2
 private const val MSG_SCROLL = 3
@@ -42,7 +43,7 @@ class Link(
     private val port: Int,
     private val pin: String,
     private val toggles: Toggles,
-    private val onFrame: (Bitmap) -> Unit,
+    private val onFrame: (Bitmap) -> Bitmap?,
     private val onClipboard: (String) -> Unit,
     private val onConnected: () -> Unit,
     private val onClosed: (String) -> Unit,
@@ -51,6 +52,12 @@ class Link(
     private val outbox = LinkedBlockingQueue<ByteArray>()
 
     @Volatile private var closed = false
+
+    // What is down on the host, so it can be let go when a toggle or focus change would swallow the up. UI thread only.
+    private val heldKeys = HashSet<Int>()
+    private var heldButton = -1
+    private var lastX = 0f
+    private var lastY = 0f
 
     fun start() {
         thread(name = "mote-read") {
@@ -82,7 +89,7 @@ class Link(
             input.readFully(buffer, 0, length)
             when (type) {
                 MSG_OK -> onConnected()
-                MSG_DENIED -> return "Wrong PIN"
+                MSG_DENIED -> return WRONG_PIN
                 MSG_CLIP -> onClipboard(String(buffer, 0, length))
                 MSG_FRAME -> {
                     val bitmap = try {
@@ -91,8 +98,8 @@ class Link(
                         options.inBitmap = null
                         BitmapFactory.decodeByteArray(buffer, 0, length, options)
                     } ?: continue
-                    options.inBitmap = bitmap
-                    onFrame(bitmap)
+                    // The view keeps this frame for redraws and hands back the one before it to decode into.
+                    options.inBitmap = onFrame(bitmap)
                 }
             }
         }
@@ -115,9 +122,28 @@ class Link(
         outbox.put(ByteBuffer.allocate(5 + payload.size).put(type.toByte()).putInt(payload.size).put(payload).array())
     }
 
+    private fun sendPointer(action: Int, button: Int, x: Float, y: Float) =
+        send(MSG_POINTER, ByteBuffer.allocate(10).put(action.toByte()).put(button.toByte()).putFloat(x).putFloat(y).array())
+
+    private fun sendKey(down: Boolean, keyCode: Int) =
+        send(MSG_KEY, ByteBuffer.allocate(5).put(if (down) 1 else 0).putInt(keyCode).array())
+
     fun pointer(action: Int, button: Int, x: Float, y: Float) {
         if (!toggles.mouse) return
-        send(MSG_POINTER, ByteBuffer.allocate(10).put(action.toByte()).put(button.toByte()).putFloat(x).putFloat(y).array())
+        if (action == 1) heldButton = button else if (action == 2) heldButton = -1
+        lastX = x
+        lastY = y
+        sendPointer(action, button, x, y)
+    }
+
+    fun releaseMouse() {
+        if (heldButton >= 0) sendPointer(2, heldButton, lastX, lastY)
+        heldButton = -1
+    }
+
+    fun releaseKeys() {
+        heldKeys.forEach { sendKey(false, it) }
+        heldKeys.clear()
     }
 
     fun scroll(dx: Float, dy: Float) {
@@ -125,11 +151,15 @@ class Link(
     }
 
     fun key(down: Boolean, keyCode: Int) {
-        if (toggles.keys) send(MSG_KEY, ByteBuffer.allocate(5).put(if (down) 1 else 0).putInt(keyCode).array())
+        if (!toggles.keys) return
+        if (down) heldKeys.add(keyCode) else heldKeys.remove(keyCode)
+        sendKey(down, keyCode)
     }
 
     fun text(text: String) {
-        if (toggles.keys && text.isNotEmpty()) send(MSG_TEXT, text.take(MAX_TEXT_CHARS).toByteArray())
+        if (!toggles.keys || text.isEmpty()) return
+        val cut = text.take(MAX_TEXT_CHARS)
+        send(MSG_TEXT, (if (cut.last().isHighSurrogate()) cut.dropLast(1) else cut).toByteArray())
     }
 
     fun clipboard(text: String) = send(MSG_CLIP_SET, text.toByteArray())

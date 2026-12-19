@@ -36,3 +36,4 @@ Numbers in payloads are big-endian. A host closes a connection that sends a payl
 - A host sends each client the newest frame and drops the ones it could not send in time.
 - When a client disconnects, the host releases every button and key that is still down.
 - A host does not send back a clipboard it was just given.
+- A host whose capture stops or cannot start closes its clients, and sends TCP keepalives so a vanished client is dropped.

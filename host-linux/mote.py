@@ -67,13 +67,16 @@ def packet(kind, payload=b""):
 def load_pin():
     try:
         with open(PIN_PATH) as f:
-            return f.read().strip()
+            pin = f.read().strip()
+        if len(pin) == 6 and pin.isdigit():
+            return pin
     except FileNotFoundError:
-        pin = f"{secrets.randbelow(1_000_000):06d}"
-        os.makedirs(os.path.dirname(PIN_PATH), mode=0o700, exist_ok=True)
-        with open(os.open(PIN_PATH, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
-            f.write(pin + "\n")
-        return pin
+        pass
+    pin = f"{secrets.randbelow(1_000_000):06d}"
+    os.makedirs(os.path.dirname(PIN_PATH), mode=0o700, exist_ok=True)
+    with open(os.open(PIN_PATH, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        f.write(pin + "\n")
+    return pin
 
 
 def lan_address():
@@ -88,10 +91,11 @@ def lan_address():
 class Desktop:
     """One Mutter remote-desktop session with a screen cast of the primary monitor."""
 
-    def __init__(self, on_frame, on_clip):
+    def __init__(self, on_frame, on_clip, on_closed):
         self.bus = Gio.bus_get_sync(Gio.BusType.SESSION)
         self.on_frame = on_frame
         self.on_clip = on_clip
+        self.on_closed = on_closed
         self.lock = threading.RLock()
         self.session = None
         self.stream = None
@@ -164,6 +168,7 @@ class Desktop:
         with self.lock:
             self.session = None
         self.stop()
+        self.on_closed()
 
     def _stream_added(self, _bus, _sender, _path, _iface, _signal, params):
         width, height = self.size
@@ -262,6 +267,7 @@ class Client:
         self.control = []
         self.frame = None
         self.closed = False
+        self.deadline = None
 
     def read(self):
         kind, length = struct.unpack(">BI", self._exactly(5))
@@ -272,6 +278,8 @@ class Client:
     def _exactly(self, count):
         data = b""
         while len(data) < count:
+            if self.deadline is not None:
+                self.sock.settimeout(max(self.deadline - time.monotonic(), 0.001))
             chunk = self.sock.recv(count - len(data))
             if not chunk:
                 raise EOFError
@@ -327,14 +335,30 @@ class Server:
         self.buttons = set()
         self.keys = set()
         self.scroll = [0.0, 0.0]
-        self.desktop = Desktop(self.frame, self.clip)
+        self.session_lock = threading.Lock()
+        self.desktop = Desktop(self.frame, self.clip, self.drop_all)
+
+    def drop_all(self):
+        with self.lock:
+            clients = list(self.clients)
+        for c in clients:
+            c.close()
 
     def listen(self):
         listener = socket.create_server(("", PORT), reuse_port=False)
         log(f"listening on {lan_address()}:{PORT}")
         while True:
-            sock, address = listener.accept()
+            try:
+                sock, address = listener.accept()
+            except OSError as e:
+                log(f"accept failed: {e}")
+                time.sleep(1)
+                continue
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 10)
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 5)
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 3)
             threading.Thread(target=self.serve, args=(Client(sock, address),), daemon=True).start()
 
     def frame(self, jpeg):
@@ -354,7 +378,7 @@ class Server:
     def serve(self, c):
         joined = False
         try:
-            c.sock.settimeout(5)
+            c.deadline = time.monotonic() + 5
             kind, body = c.read()
             if kind != HELLO:
                 return
@@ -368,6 +392,7 @@ class Server:
                 time.sleep(1)
                 c.sock.sendall(packet(DENIED))
                 return
+            c.deadline = None
             c.sock.settimeout(None)
             threading.Thread(target=c.write, daemon=True).start()
             c.send(packet(OK))
@@ -384,34 +409,37 @@ class Server:
 
     def join(self, c):
         log(f"client connected {c.address}")
-        with self.lock:
-            self.clients.add(c)
-            first = len(self.clients) == 1
-            frame = self.last_frame
-        if frame:
-            c.offer(frame)
-        if first:
+        with self.session_lock:
+            with self.lock:
+                self.clients.add(c)
+                frame = self.last_frame
+            if frame:
+                c.offer(frame)
             try:
                 self.desktop.start()
             except GLib.Error as e:
                 log(f"session failed: {e.message}")
                 self.desktop.stop()
+                c.close()
 
     def leave(self, c):
         log(f"client disconnected {c.address}")
-        with self.lock:
-            self.clients.discard(c)
-            last = not self.clients
-            buttons, self.buttons = self.buttons, set()
-            keys, self.keys = self.keys, set()
-        for button in buttons:
-            self.desktop.notify("NotifyPointerButton", "(ib)", BUTTONS[button], False)
-        for code in keys:
-            self.desktop.notify("NotifyKeyboardKeycode", "(ub)", code, False)
-        if last:
-            self.desktop.stop()
+        with self.session_lock:
             with self.lock:
-                self.last_frame = None
+                self.clients.discard(c)
+                last = not self.clients
+                buttons, self.buttons = self.buttons, set()
+                keys, self.keys = self.keys, set()
+                self.scroll = [0.0, 0.0]
+            for button in buttons:
+                self.desktop.notify("NotifyPointerButton", "(ib)", BUTTONS[button], False)
+            for code in keys:
+                self.desktop.notify("NotifyKeyboardKeycode", "(ub)", code, False)
+            if last:
+                self.desktop.stop()
+                with self.lock:
+                    self.last_frame = None
+                    self.last_clip = None
 
     def handle(self, c, kind, b):
         if kind == POINTER and len(b) == 10:
