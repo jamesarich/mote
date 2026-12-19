@@ -3,6 +3,7 @@ package dev.mote.client
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlin.concurrent.Volatile
 
 /** Where a session is in its connection. */
 sealed interface Phase {

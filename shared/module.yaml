@@ -12,6 +12,7 @@ dependencies:
   - $compose.ui: exported
   - $libs.compose.material3: exported
   - $libs.compose.resources: exported
+  - $libs.ktor.network
 
 settings:
   compose:

@@ -1,19 +1,31 @@
 package dev.mote.client
 
+import dev.mote.protocol.HEADER_BYTES
 import dev.mote.protocol.Msg
 import dev.mote.protocol.Pointer
 import dev.mote.protocol.Wire
-import java.io.BufferedOutputStream
-import java.io.DataInputStream
-import java.io.DataOutputStream
-import java.net.InetSocketAddress
-import java.net.Socket
-import java.util.concurrent.LinkedBlockingQueue
-import kotlin.concurrent.thread
+import io.ktor.network.selector.SelectorManager
+import io.ktor.network.sockets.aSocket
+import io.ktor.network.sockets.openReadChannel
+import io.ktor.network.sockets.openWriteChannel
+import io.ktor.utils.io.ByteReadChannel
+import io.ktor.utils.io.ByteWriteChannel
+import io.ktor.utils.io.readFully
+import io.ktor.utils.io.writeFully
+import kotlin.concurrent.Volatile
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 
 const val MAX_CLIP_BYTES = 60_000
 private const val MAX_TEXT_CHARS = 1000
 private const val MAX_FRAME_BYTES = 16 shl 20
+private const val CONNECT_MILLIS = 5000L
 
 /** Why a connection ended. */
 enum class Failure { WrongPin, Unreachable, Dropped, BadData }
@@ -28,7 +40,7 @@ class Toggles {
 }
 
 /**
- * One connection to a host: a reader thread that hands over frames and a writer thread for input. See PROTOCOL.md.
+ * One connection to a host: one coroutine reads frames and another writes input. See PROTOCOL.md.
  * [onFrame] gets a JPEG as a buffer and its length, and must be done with the buffer when it returns.
  */
 class Link(
@@ -41,11 +53,10 @@ class Link(
     private val onConnected: () -> Unit,
     private val onClosed: (Failure) -> Unit,
 ) {
-    private val socket = Socket()
-    private val outbox = LinkedBlockingQueue<ByteArray>()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val outbox = Channel<ByteArray>(Channel.UNLIMITED)
 
-    @Volatile private var closed = false
-    private var accepted = false
+    @Volatile private var accepted = false
 
     // What is down on the host, so it can be let go when a toggle or focus change would swallow the up. UI thread only.
     private val heldKeys = HashSet<Int>()
@@ -53,31 +64,46 @@ class Link(
     private var lastX = 0f
     private var lastY = 0f
 
+    /** Connects and runs until the host or [close] ends it; [onClosed] is then called once. */
     fun start() {
-        thread(name = "mote-read") {
+        scope.launch {
             var reason = Failure.Unreachable
+            val selector = SelectorManager(Dispatchers.Default)
             try {
-                socket.tcpNoDelay = true
-                socket.keepAlive = true
-                socket.connect(InetSocketAddress(host, port), 5000)
-                thread(name = "mote-write") { write() }
-                send(Wire.hello(pin))
-                reason = read()
-            } catch (_: Exception) {
+                val socket = withTimeout(CONNECT_MILLIS) {
+                    aSocket(selector).tcp().connect(host, port) {
+                        noDelay = true
+                        keepAlive = true
+                    }
+                }
+                try {
+                    coroutineScope {
+                        val writer = launch { write(socket.openWriteChannel(autoFlush = false)) }
+                        send(Wire.hello(pin))
+                        reason = read(socket.openReadChannel())
+                        writer.cancel()
+                    }
+                } finally {
+                    socket.close()
+                }
+            } catch (_: Throwable) {
+                // A refused or timed-out connect, a dropped socket, or close().
                 if (accepted) reason = Failure.Dropped
             } finally {
+                selector.close()
                 close()
                 onClosed(reason)
             }
         }
     }
 
-    private fun read(): Failure {
-        val input = DataInputStream(socket.getInputStream().buffered(1 shl 16))
+    private suspend fun read(input: ByteReadChannel): Failure {
+        val header = ByteArray(HEADER_BYTES)
         var buffer = ByteArray(1 shl 18)
         while (true) {
-            val type = input.readUnsignedByte()
-            val length = input.readInt()
+            input.readFully(header)
+            val type = header[0].toInt() and 0xFF
+            val length = Wire.payloadLength(header)
             if (length < 0 || length > MAX_FRAME_BYTES) return Failure.BadData
             if (buffer.size < length) buffer = ByteArray(length)
             input.readFully(buffer, 0, length)
@@ -93,20 +119,17 @@ class Link(
         }
     }
 
-    private fun write() {
-        try {
-            val out = DataOutputStream(BufferedOutputStream(socket.getOutputStream()))
-            while (!closed) {
-                out.write(outbox.take())
-                if (outbox.isEmpty()) out.flush()
-            }
-        } catch (_: Exception) {
-            close()
+    private suspend fun write(output: ByteWriteChannel) {
+        for (first in outbox) {
+            output.writeFully(first)
+            // Whatever else is already waiting goes out in the same flush.
+            while (true) output.writeFully(outbox.tryReceive().getOrNull() ?: break)
+            output.flush()
         }
     }
 
     private fun send(message: ByteArray) {
-        if (!closed) outbox.put(message)
+        outbox.trySend(message)
     }
 
     fun pointer(action: Int, button: Int, x: Float, y: Float) {
@@ -148,8 +171,7 @@ class Link(
     fun clipboardEnable(on: Boolean) = send(Wire.clipEnable(on))
 
     fun close() {
-        closed = true
-        outbox.offer(ByteArray(0))
-        runCatching { socket.close() }
+        outbox.close()
+        scope.cancel()
     }
 }
