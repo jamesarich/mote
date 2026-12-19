@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Mote</string>
+    <string name="tagline">Your computers, in the room</string>
+
+    <string name="add_host">Add host</string>
+    <string name="edit_host">Edit host</string>
+    <string name="edit_named_host">Edit %1$s</string>
+    <string name="remove_named_host">Remove %1$s</string>
+    <string name="host_removed">%1$s removed</string>
+    <string name="undo">Undo</string>
+    <string name="save">Save</string>
+    <string name="cancel">Cancel</string>
+    <string name="field_name">Name</string>
+    <string name="field_address">Address</string>
+    <string name="field_address_hint">192.168.1.20</string>
+    <string name="field_pin">PIN</string>
+    <string name="field_pin_hint">Shown by the host</string>
+    <string name="empty_title">No hosts yet</string>
+    <string name="empty_body">Run Mote on a Mac or a GNOME desktop, then add it here with the address and PIN it shows.</string>
+
+    <string name="connecting_to">Connecting to %1$s</string>
+    <string name="cannot_reach">Can\'t reach %1$s</string>
+    <string name="wrong_pin_title">Wrong PIN for %1$s</string>
+    <string name="wrong_pin_body">Correct the PIN in the host list, then reconnect.</string>
+    <string name="reconnect">Reconnect</string>
+    <string name="show_controls">Show controls for %1$s</string>
+    <string name="hide_controls">Hide controls</string>
+    <string name="toggle_mouse">Mouse</string>
+    <string name="toggle_keys">Keyboard input</string>
+    <string name="toggle_clipboard">Clipboard sync</string>
+    <string name="on_screen_keyboard">On-screen keyboard</string>
+    <string name="state_on">On</string>
+    <string name="state_off">Off</string>
+</resources>

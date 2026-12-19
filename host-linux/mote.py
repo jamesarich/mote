@@ -354,11 +354,15 @@ class Server:
                 log(f"accept failed: {e}")
                 time.sleep(1)
                 continue
-            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
-            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 10)
-            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 5)
-            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 3)
+            try:
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 10)
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 5)
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 3)
+            except OSError:
+                sock.close()
+                continue
             threading.Thread(target=self.serve, args=(Client(sock, address),), daemon=True).start()
 
     def frame(self, jpeg):
@@ -396,8 +400,8 @@ class Server:
             c.sock.settimeout(None)
             threading.Thread(target=c.write, daemon=True).start()
             c.send(packet(OK))
-            self.join(c)
             joined = True
+            self.join(c)
             while True:
                 self.handle(c, *c.read())
         except (OSError, EOFError, struct.error):
@@ -417,8 +421,8 @@ class Server:
                 c.offer(frame)
             try:
                 self.desktop.start()
-            except GLib.Error as e:
-                log(f"session failed: {e.message}")
+            except Exception as e:  # noqa: BLE001 - whatever went wrong, this client must not stay half-joined
+                log(f"session failed: {e}")
                 self.desktop.stop()
                 c.close()
 
