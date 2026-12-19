@@ -10,19 +10,24 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
-import android.view.WindowInsets
+import android.view.WindowInsets as ViewInsets
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Button
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -36,6 +41,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -48,6 +54,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
@@ -58,7 +66,7 @@ private sealed interface Phase {
 
     data object Connected : Phase
 
-    data class Failed(val reason: String) : Phase
+    data class Failed(val why: Failure) : Phase
 }
 
 /** One host's desktop. Each host opens in its own task, so several can sit side by side. */
@@ -67,8 +75,10 @@ class SessionActivity : ComponentActivity() {
     private val toggles = Toggles()
     private var link: Link? = null
     private var lastClip: String? = null
-    private var denied = false
-    private var host by mutableStateOf(Host("", "", ""))
+
+    // The PIN a host refused. It counts toward the host's lockout, so it is not sent again.
+    private var refusedPin: String? = null
+    private var host by mutableStateOf(Host("", "", "", ""))
     private var phase by mutableStateOf<Phase>(Phase.Connecting)
     private var mouse by mutableStateOf(true)
     private var keys by mutableStateOf(true)
@@ -78,13 +88,8 @@ class SessionActivity : ComponentActivity() {
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener { pushClipboard() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        host = Host(
-            intent.getStringExtra(EXTRA_NAME).orEmpty(),
-            intent.getStringExtra(EXTRA_ADDRESS).orEmpty(),
-            intent.getStringExtra(EXTRA_PIN).orEmpty(),
-        )
-        title = host.name
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         mouse = prefs.getBoolean("mouse", true)
         keys = prefs.getBoolean("keys", true)
@@ -100,19 +105,17 @@ class SessionActivity : ComponentActivity() {
             setContent {
                 MoteTheme(dark = true) {
                     SessionOverlay(
-                        hostName = host.name,
+                        host = host,
                         phase = phase,
                         mouse = mouse,
                         keys = keys,
                         clipboard = clipboard,
-                        onMouse = ::applyMouse,
-                        onKeys = ::applyKeys,
-                        onClipboard = ::applyClipboard,
+                        onMouse = { applyMouse(it) },
+                        onKeys = { applyKeys(it) },
+                        onClipboard = { applyClipboard(it) },
                         onKeyboard = ::toggleKeyboard,
-                        onReconnect = {
-                            denied = false
-                            connect()
-                        },
+                        onReconnect = ::connect,
+                        onHostList = { startActivity(Intent(this@SessionActivity, MainActivity::class.java)) },
                     )
                 }
             }
@@ -129,11 +132,13 @@ class SessionActivity : ComponentActivity() {
         super.onDestroy()
     }
 
+    // A control that was just used must not keep view focus, or the on-screen keyboard loses the picture.
     private fun applyMouse(on: Boolean) {
         if (!on) link?.releaseMouse()
         mouse = on
         toggles.mouse = on
         prefs.edit().putBoolean("mouse", on).apply()
+        screen.requestFocus()
     }
 
     private fun applyKeys(on: Boolean) {
@@ -141,6 +146,7 @@ class SessionActivity : ComponentActivity() {
         keys = on
         toggles.keys = on
         prefs.edit().putBoolean("keys", on).apply()
+        screen.requestFocus()
     }
 
     private fun applyClipboard(on: Boolean) {
@@ -148,6 +154,7 @@ class SessionActivity : ComponentActivity() {
         toggles.clipboard = on
         prefs.edit().putBoolean("clipboard", on).apply()
         link?.clipboardEnable(on)
+        screen.requestFocus()
     }
 
     private fun headsetClip(): String? =
@@ -179,32 +186,38 @@ class SessionActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        // A wrong PIN counts toward the host's lockout, so only the Reconnect button retries it.
-        if (!denied) connect()
+        // Picks up edits made in the host list while this panel was in the background.
+        val saved = Hosts.find(this, intent.getStringExtra(EXTRA_ID).orEmpty())
+        if (saved == null) {
+            finishAndRemoveTask()
+            return
+        }
+        host = saved
+        title = saved.name
+        if (saved.pin == refusedPin) phase = Phase.Failed(Failure.WrongPin) else connect()
     }
 
     override fun onStop() {
         super.onStop()
         link?.close()
+        link = null
+        screen.link = null
     }
 
     private fun connect() {
         link?.close()
-        // Picks up a PIN or name corrected in the host list since this panel opened.
-        host = Hosts.load(this).firstOrNull { it.address == host.address } ?: host
-        title = host.name
+        refusedPin = null
         phase = Phase.Connecting
-        val address = host.address.substringBefore(':')
-        val port = host.address.substringAfter(':', "").toIntOrNull() ?: DEFAULT_PORT
+        val target = host
         lateinit var mine: Link
         mine = Link(
-            address, port, host.pin, toggles,
+            target.hostName, target.port, target.pin, toggles,
             onFrame = screen::show,
             onClipboard = { text ->
                 runOnUiThread {
                     if (link === mine && toggles.clipboard) {
                         lastClip = text
-                        clips.setPrimaryClip(ClipData.newPlainText(host.name, text))
+                        clips.setPrimaryClip(ClipData.newPlainText(target.name, text))
                     }
                 }
             },
@@ -219,13 +232,13 @@ class SessionActivity : ComponentActivity() {
                     }
                 }
             },
-            onClosed = { reason ->
+            onClosed = { why ->
                 runOnUiThread {
                     if (link === mine) {
                         link = null
                         screen.link = null
-                        denied = reason == WRONG_PIN
-                        phase = Phase.Failed(reason)
+                        if (why == Failure.WrongPin) refusedPin = target.pin
+                        phase = Phase.Failed(why)
                     }
                 }
             },
@@ -238,11 +251,12 @@ class SessionActivity : ComponentActivity() {
     private fun toggleKeyboard() {
         val input = getSystemService(InputMethodManager::class.java)
         val shown = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-            screen.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == true
+            screen.rootWindowInsets?.isVisible(ViewInsets.Type.ime()) == true
         screen.requestFocus()
         if (shown) input.hideSoftInputFromWindow(screen.windowToken, 0) else input.showSoftInput(screen, 0)
     }
 
+    // While connected with keyboard input on, every key belongs to the host, Tab and arrows included.
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val active = link
         val system = event.keyCode == KeyEvent.KEYCODE_BACK || event.isSystem
@@ -255,18 +269,14 @@ class SessionActivity : ComponentActivity() {
     }
 
     companion object {
-        private const val EXTRA_NAME = "name"
-        private const val EXTRA_ADDRESS = "address"
-        private const val EXTRA_PIN = "pin"
+        private const val EXTRA_ID = "id"
 
         /** The data URI makes each host its own document: opening it again returns to its panel. */
         fun open(context: Context, host: Host) {
             context.startActivity(
                 Intent(context, SessionActivity::class.java)
-                    .setData(Uri.fromParts("mote", host.address, null))
-                    .putExtra(EXTRA_NAME, host.name)
-                    .putExtra(EXTRA_ADDRESS, host.address)
-                    .putExtra(EXTRA_PIN, host.pin)
+                    .setData(Uri.fromParts("mote", host.id, null))
+                    .putExtra(EXTRA_ID, host.id)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT),
             )
         }
@@ -275,7 +285,7 @@ class SessionActivity : ComponentActivity() {
 
 @Composable
 private fun SessionOverlay(
-    hostName: String,
+    host: Host,
     phase: Phase,
     mouse: Boolean,
     keys: Boolean,
@@ -285,12 +295,13 @@ private fun SessionOverlay(
     onClipboard: (Boolean) -> Unit,
     onKeyboard: () -> Unit,
     onReconnect: () -> Unit,
+    onHostList: () -> Unit,
 ) {
     Box(Modifier.fillMaxSize()) {
         if (phase == Phase.Connected) {
             SessionControls(
-                hostName, mouse, keys, clipboard, onMouse, onKeys, onClipboard, onKeyboard,
-                Modifier.align(Alignment.TopCenter).padding(top = 8.dp),
+                host.name, mouse, keys, clipboard, onMouse, onKeys, onClipboard, onKeyboard,
+                Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(top = 8.dp),
             )
         } else {
             // Dims the last frame and takes every touch while there is no host to send it to.
@@ -302,40 +313,51 @@ private fun SessionOverlay(
                         awaitPointerEventScope {
                             while (true) awaitPointerEvent().changes.forEach { it.consume() }
                         }
-                    },
+                    }
+                    .windowInsetsPadding(WindowInsets.safeDrawing),
                 contentAlignment = Alignment.Center,
-            ) { StatusCard(hostName, phase, onReconnect) }
+            ) { StatusCard(host, phase, onReconnect, onHostList) }
         }
     }
 }
 
 @Composable
-private fun StatusCard(hostName: String, phase: Phase, onReconnect: () -> Unit) {
-    ElevatedCard(Modifier.padding(24.dp).widthIn(max = 400.dp)) {
+private fun StatusCard(host: Host, phase: Phase, onReconnect: () -> Unit, onHostList: () -> Unit) {
+    ElevatedCard(Modifier.padding(24.dp).widthIn(max = 400.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
         Column(
             Modifier.padding(32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             if (phase is Phase.Failed) {
-                val wrongPin = phase.reason == WRONG_PIN
+                val (title, body) = when (phase.why) {
+                    Failure.WrongPin -> stringResource(R.string.wrong_pin_title, host.name) to stringResource(R.string.wrong_pin_body)
+                    Failure.Unreachable ->
+                        stringResource(R.string.unreachable_title, host.name) to stringResource(R.string.unreachable_body, host.address)
+                    Failure.Dropped -> stringResource(R.string.dropped_title, host.name) to stringResource(R.string.dropped_body)
+                    Failure.BadData -> stringResource(R.string.bad_data_title, host.name) to stringResource(R.string.bad_data_body)
+                }
                 Icon(MoteIcons.Warning, contentDescription = null, modifier = Modifier.size(40.dp), tint = MaterialTheme.colorScheme.error)
+                Text(title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
                 Text(
-                    stringResource(if (wrongPin) R.string.wrong_pin_title else R.string.cannot_reach, hostName),
-                    style = MaterialTheme.typography.titleLarge,
-                    textAlign = TextAlign.Center,
-                )
-                Text(
-                    if (wrongPin) stringResource(R.string.wrong_pin_body) else phase.reason,
+                    body,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                 )
-                Button(onClick = onReconnect) { Text(stringResource(R.string.reconnect)) }
+                // A refused PIN is not sent again; the way forward is to correct it.
+                if (phase.why == Failure.WrongPin) {
+                    Button(onClick = onHostList) { Text(stringResource(R.string.open_host_list)) }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = onHostList) { Text(stringResource(R.string.open_host_list)) }
+                        Button(onClick = onReconnect) { Text(stringResource(R.string.reconnect)) }
+                    }
+                }
             } else {
                 LoadingIndicator(Modifier.size(56.dp))
                 Text(
-                    stringResource(R.string.connecting_to, hostName),
+                    stringResource(R.string.connecting_to, host.name),
                     style = MaterialTheme.typography.titleMedium,
                     textAlign = TextAlign.Center,
                 )

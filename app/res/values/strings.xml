@@ -5,6 +5,7 @@
 
     <string name="add_host">Add host</string>
     <string name="edit_host">Edit host</string>
+    <string name="open_named_host">Open %1$s</string>
     <string name="edit_named_host">Edit %1$s</string>
     <string name="remove_named_host">Remove %1$s</string>
     <string name="host_removed">%1$s removed</string>
@@ -13,17 +14,25 @@
     <string name="cancel">Cancel</string>
     <string name="field_name">Name</string>
     <string name="field_address">Address</string>
-    <string name="field_address_hint">192.168.1.20</string>
+    <string name="field_address_hint">192.168.1.20 or 192.168.1.20:7878</string>
     <string name="field_pin">PIN</string>
     <string name="field_pin_hint">Shown by the host</string>
+    <string name="error_address">Enter a host name or IP address, with a port from 1 to 65535 if it needs one</string>
+    <string name="error_duplicate">Already saved as %1$s</string>
     <string name="empty_title">No hosts yet</string>
     <string name="empty_body">Run Mote on a Mac or a GNOME desktop, then add it here with the address and PIN it shows.</string>
 
     <string name="connecting_to">Connecting to %1$s</string>
-    <string name="cannot_reach">Can\'t reach %1$s</string>
-    <string name="wrong_pin_title">Wrong PIN for %1$s</string>
-    <string name="wrong_pin_body">Correct the PIN in the host list, then reconnect.</string>
+    <string name="unreachable_title">Can\'t reach %1$s</string>
+    <string name="unreachable_body">Check that Mote is running there, that the address %1$s is right, and that this device is on the same network.</string>
+    <string name="dropped_title">Lost the connection to %1$s</string>
+    <string name="dropped_body">The host closed the connection or the network dropped.</string>
+    <string name="bad_data_title">%1$s sent something unexpected</string>
+    <string name="bad_data_body">The app and the host may be different versions of Mote.</string>
+    <string name="wrong_pin_title">%1$s refused the PIN</string>
+    <string name="wrong_pin_body">Correct the PIN in the host list and this panel reconnects. After ten wrong PINs a host refuses every PIN until Mote is restarted there.</string>
     <string name="reconnect">Reconnect</string>
+    <string name="open_host_list">Open host list</string>
     <string name="show_controls">Show controls for %1$s</string>
     <string name="hide_controls">Hide controls</string>
     <string name="toggle_mouse">Mouse</string>

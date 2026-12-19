@@ -4,7 +4,7 @@ View and control your computers from an Android headset or tablet over the LAN. 
 
 - `host-mac/` is a menu-bar Mac app: ScreenCaptureKit frames of the main display, input injected with `CGEvent`.
 - `host-linux/` is a Python service for GNOME on Wayland, through Mutter's RemoteDesktop and ScreenCast D-Bus API.
-- `app/` is a plain Android app with no dependencies, shown as 2D panels on Android XR.
+- `app/` is an Android app in Jetpack Compose with Material 3 Expressive, shown as 2D panels on Android XR.
 - `PROTOCOL.md` is the wire format the hosts and the app share.
 
 ## Mac host
@@ -32,13 +32,15 @@ adb install -r -g build/tasks/_app_buildAndroidDebug/gradle-project-debug.apk
 adb shell am start -n dev.mote.client/.MainActivity -e host <ip> -e pin <pin> -e name <name>
 ```
 
-The launcher is the host list: add a host by name, address and PIN, then tap it to open its panel. In a debug build the `am start` extras save a host and open it without typing in the headset.
+The launcher is the host list: add a host by name, address and PIN, then tap it to open its panel. A host can be edited, and removed with an undo. In a debug build the `am start` extras save a host and open it without typing in the headset.
 
-In a session, Menu in the corner holds:
+In a session, the button at the top opens a toolbar with:
 
-- Mouse and Keys, which stop pointer or keyboard input from reaching the host.
-- Clipboard, which syncs text both ways. A host's clipboard reaches the headset when it changes, and the headset's reaches a host when that host's panel has focus.
-- Keyboard, which raises the on-screen keyboard. It types text, so shortcuts need a hardware keyboard.
+- Mouse and Keyboard input, which stop pointer or keyboard input from reaching the host.
+- Clipboard sync, which syncs text both ways. A host's clipboard reaches the headset when it changes, and the headset's reaches a host when that host's panel has focus. Text over 60 kB is not sent.
+- On-screen keyboard, which types text, so shortcuts need a hardware keyboard.
+
+A panel that loses its host says why and offers Reconnect. After a refused PIN it waits for the PIN to be corrected in the host list instead of trying again.
 
 ## Limits
 

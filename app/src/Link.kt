@@ -13,7 +13,6 @@ import kotlin.concurrent.thread
 
 const val DEFAULT_PORT = 7878
 const val MAX_CLIP_BYTES = 60_000
-const val WRONG_PIN = "Wrong PIN"
 private const val MSG_HELLO = 1
 private const val MSG_POINTER = 2
 private const val MSG_SCROLL = 3
@@ -27,6 +26,9 @@ private const val MSG_DENIED = 18
 private const val MSG_CLIP = 19
 private const val MAX_TEXT_CHARS = 1000
 private const val MAX_FRAME_BYTES = 16 shl 20
+
+/** Why a connection ended. */
+enum class Failure { WrongPin, Unreachable, Dropped, BadData }
 
 /** What one session's toggles allow; read on the input paths and the reader thread. */
 class Toggles {
@@ -46,12 +48,13 @@ class Link(
     private val onFrame: (Bitmap) -> Bitmap?,
     private val onClipboard: (String) -> Unit,
     private val onConnected: () -> Unit,
-    private val onClosed: (String) -> Unit,
+    private val onClosed: (Failure) -> Unit,
 ) {
     private val socket = Socket()
     private val outbox = LinkedBlockingQueue<ByteArray>()
 
     @Volatile private var closed = false
+    private var accepted = false
 
     // What is down on the host, so it can be let go when a toggle or focus change would swallow the up. UI thread only.
     private val heldKeys = HashSet<Int>()
@@ -61,15 +64,16 @@ class Link(
 
     fun start() {
         thread(name = "mote-read") {
-            var reason = "Disconnected"
+            var reason = Failure.Unreachable
             try {
                 socket.tcpNoDelay = true
+                socket.keepAlive = true
                 socket.connect(InetSocketAddress(host, port), 5000)
                 thread(name = "mote-write") { write() }
                 send(MSG_HELLO, pin.toByteArray())
                 reason = read()
-            } catch (e: Exception) {
-                if (!closed) reason = e.message ?: e.javaClass.simpleName
+            } catch (_: Exception) {
+                if (accepted) reason = Failure.Dropped
             } finally {
                 close()
                 onClosed(reason)
@@ -77,19 +81,22 @@ class Link(
         }
     }
 
-    private fun read(): String {
+    private fun read(): Failure {
         val input = DataInputStream(socket.getInputStream().buffered(1 shl 16))
         val options = BitmapFactory.Options().apply { inMutable = true }
         var buffer = ByteArray(1 shl 18)
         while (true) {
             val type = input.readUnsignedByte()
             val length = input.readInt()
-            if (length < 0 || length > MAX_FRAME_BYTES) return "Bad frame from host"
+            if (length < 0 || length > MAX_FRAME_BYTES) return Failure.BadData
             if (buffer.size < length) buffer = ByteArray(length)
             input.readFully(buffer, 0, length)
             when (type) {
-                MSG_OK -> onConnected()
-                MSG_DENIED -> return WRONG_PIN
+                MSG_OK -> {
+                    accepted = true
+                    onConnected()
+                }
+                MSG_DENIED -> return Failure.WrongPin
                 MSG_CLIP -> onClipboard(String(buffer, 0, length))
                 MSG_FRAME -> {
                     val bitmap = try {
