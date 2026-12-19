@@ -27,7 +27,8 @@ The `host` and `pin` extras are saved, so later launches connect on their own. W
 ## Limits
 
 - The stream is not encrypted and the PIN is the only check: use it on a network you trust. Ten wrong PINs lock connections until the host restarts.
-- Hardware keyboard and mouse only; the on-screen keyboard is not forwarded.
+- The Keyboard button raises the on-screen keyboard; it types text, so shortcuts need a hardware keyboard.
+- Menu in the panel's corner holds the Mouse, Keys and Clipboard toggles. Clipboard sync is text only, both ways, and crosses the network unencrypted; entries a password manager marks concealed are not sent.
 - Main display only, JPEG at up to 1920 px wide and 30 fps.
 
 The wire format is at the top of `host/main.swift`.

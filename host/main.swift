@@ -8,6 +8,10 @@ import ScreenCaptureKit
 //                   2 pointer action u8 (0 move, 1 down, 2 up), button u8 (0 left, 1 right, 2 middle), x f32, y f32 (0..1)
 //                   3 scroll  dx f32, dy f32 (Android axis signs, in wheel notches)
 //                   4 key     down u8, Android keycode i32
+//                   5 text    utf8, typed as is (on-screen keyboard)
+//                   6 clipSet utf8, becomes the Mac clipboard
+//                   7 clipEnable u8, 1 to receive the Mac clipboard
+//                  19 clip    utf8, the Mac clipboard after it changes
 //   host -> client 16 frame   JPEG
 //                  17 ok
 //                  18 denied
@@ -16,15 +20,20 @@ let maxWidth = 1920
 let fps: Int32 = 30
 let jpegQuality = 0.6
 let maxAuthFailures = 10
+let maxClipBytes = 1 << 16
 
 enum Msg {
     static let hello: UInt8 = 1
     static let pointer: UInt8 = 2
     static let scroll: UInt8 = 3
     static let key: UInt8 = 4
+    static let text: UInt8 = 5
+    static let clipSet: UInt8 = 6
+    static let clipEnable: UInt8 = 7
     static let frame: UInt8 = 16
     static let ok: UInt8 = 17
     static let denied: UInt8 = 18
+    static let clip: UInt8 = 19
 }
 
 let logURL = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
@@ -147,6 +156,29 @@ final class Input {
         e?.post(tap: .cghidEventTap)
     }
 
+    func text(_ s: String) {
+        for (i, line) in s.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+            if i > 0 {
+                key(down: true, android: 66)
+                key(down: false, android: 66)
+            }
+            let units = Array(line.utf16)
+            var at = 0
+            while at < units.count {
+                var n = min(20, units.count - at)
+                if at + n < units.count, UTF16.isLeadSurrogate(units[at + n - 1]) { n -= 1 }
+                let chunk = Array(units[at..<at + n])
+                for down in [true, false] {
+                    let e = CGEvent(keyboardEventSource: src, virtualKey: 0, keyDown: down)
+                    e?.flags = []
+                    e?.keyboardSetUnicodeString(stringLength: n, unicodeString: chunk)
+                    e?.post(tap: .cghidEventTap)
+                }
+                at += n
+            }
+        }
+    }
+
     /// A client that drops mid-drag or mid-chord must not leave a button or modifier held.
     func releaseAll() {
         let loc = CGEvent(source: nil)?.location ?? .zero
@@ -244,6 +276,7 @@ final class Client {
     var authed = false
     var sending = false
     var pending: Data?
+    var clipboard = false
     init(_ conn: NWConnection) { self.conn = conn }
 }
 
@@ -256,7 +289,34 @@ final class Server {
     private var lastFrame: Data?
     private let input = Input()
     private let capture = Capture()
+    private var clipChange = -1 // main thread only
     var onCount: ((Int) -> Void)?
+
+    /// Called on the main thread. Sends the Mac clipboard to subscribed clients when it changes,
+    /// skipping entries a password manager marked as concealed.
+    func pollClipboard() {
+        let pb = NSPasteboard.general
+        guard pb.changeCount != clipChange else { return }
+        clipChange = pb.changeCount
+        let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+        guard pb.types?.contains(concealed) != true, let s = pb.string(forType: .string),
+              !s.isEmpty, s.utf8.count <= maxClipBytes else { return }
+        let message = packet(Msg.clip, Data(s.utf8))
+        q.async {
+            for c in self.clients.values where c.authed && c.clipboard {
+                c.conn.send(content: message, completion: .contentProcessed { _ in })
+            }
+        }
+    }
+
+    private func setClipboard(_ s: String) {
+        DispatchQueue.main.async {
+            let pb = NSPasteboard.general
+            pb.clearContents()
+            pb.setString(s, forType: .string)
+            self.clipChange = pb.changeCount
+        }
+    }
 
     init(pin: String) { self.pin = pin }
 
@@ -295,7 +355,7 @@ final class Server {
             guard let data, data.count == 5 else { return self.close(c) }
             let head = [UInt8](data)
             let length = Int(u32(head, 1))
-            guard length <= 256 else { return self.close(c) }
+            guard length <= maxClipBytes else { return self.close(c) }
             if length == 0 {
                 self.handle(c, head[0], [])
                 return
@@ -334,6 +394,14 @@ final class Server {
             input.scroll(dx: f32(b, 0), dy: f32(b, 4))
         case Msg.key where b.count == 5:
             input.key(down: b[0] != 0, android: Int32(bitPattern: u32(b, 1)))
+        case Msg.text where b.count <= 4096:
+            input.text(String(decoding: b, as: UTF8.self))
+        case Msg.clipSet:
+            if c.clipboard { setClipboard(String(decoding: b, as: UTF8.self)) }
+        case Msg.clipEnable where b.count == 1:
+            c.clipboard = b[0] != 0
+            // A new subscriber gets the current clipboard on the next poll.
+            if c.clipboard { DispatchQueue.main.async { self.clipChange = -1 } }
         default:
             break
         }
@@ -437,6 +505,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         server.onCount = { [weak self] n in
             self?.clientsItem.title = n == 0 ? "No clients" : n == 1 ? "1 client" : "\(n) clients"
         }
+        Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in self?.server.pollClipboard() }
         do { try server.start() } catch {
             log("listen failed: \(error.localizedDescription)")
             NSApp.terminate(nil)
