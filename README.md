@@ -1,10 +1,13 @@
 # Mote
 
-View and control your computers from an Android headset or tablet over the LAN. Each host opens as its own panel, so several can sit side by side.
+View and control your computers from an Android headset or tablet, or from another computer, over the LAN. Each host opens as its own panel or window, so several can sit side by side.
 
 - `host-mac/` is a menu-bar Mac app: ScreenCaptureKit frames of the main display, input injected with `CGEvent`.
 - `host-linux/` is a Python service for GNOME on Wayland, through Mutter's RemoteDesktop and ScreenCast D-Bus API.
-- `app/` is an Android app in Jetpack Compose with Material 3 Expressive, shown as 2D panels on Android XR.
+- `protocol/` is the wire format as a pure-Kotlin module, with tests against `PROTOCOL.md`.
+- `shared/` is the client both apps use: the Compose UI with Material 3 Expressive, the host list, the connection and the session logic, as a Kotlin Multiplatform module. Its text is in `shared/composeResources`.
+- `androidApp/` is the Android app, shown as 2D panels on Android XR.
+- `desktopApp/` is the same client for Mac, Linux and Windows, one window per host.
 - `PROTOCOL.md` is the wire format the hosts and the app share.
 
 ## Mac host
@@ -24,7 +27,7 @@ host-linux/install.sh
 
 This installs and starts a systemd user service and prints the address and PIN; `host-linux/mote.py pin` prints them again. It needs the system Python with GObject and GStreamer's PipeWire plugin, which a GNOME desktop already has. GNOME shows its screen-sharing indicator while a client is connected. The log is `journalctl --user -u mote`.
 
-## Client
+## Android client
 
 ```sh
 ./kotlin build
@@ -41,6 +44,15 @@ In a session, the button at the top opens a toolbar with:
 - On-screen keyboard, which types text, so shortcuts need a hardware keyboard.
 
 A panel that loses its host says why and offers Reconnect. After a refused PIN it waits for the PIN to be corrected in the host list instead of trying again.
+
+## Desktop client
+
+```sh
+./kotlin run -m desktopApp
+./kotlin run -m desktopApp -- --host <ip> --pin <pin> --name <name>
+```
+
+The second form saves a host and opens it. Hosts and toggles are kept in the user's Java preferences. There is no on-screen keyboard button; the computer's own keyboard types into the host.
 
 ## Limits
 

@@ -87,7 +87,7 @@ class Link(
                     onConnected()
                 }
                 Msg.DENIED -> return Failure.WrongPin
-                Msg.CLIP -> onClipboard(String(buffer, 0, length))
+                Msg.CLIP -> onClipboard(buffer.decodeToString(0, length))
                 Msg.FRAME -> onFrame(buffer, length)
             }
         }

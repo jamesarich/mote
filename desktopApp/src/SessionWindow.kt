@@ -13,6 +13,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -55,10 +56,12 @@ private fun session(settings: Settings, frame: MutableState<ImageBitmap?>) = Ses
     settings = settings,
     clipboard = AwtClipboard,
     ui = { EventQueue.invokeLater(it) },
-    onFrame = { buffer, length ->
-        val image = SkiaImage.makeFromEncoded(buffer.copyOf(length))
-        frame.value = image.toComposeImageBitmap()
-        image.close()
+    frames = {
+        { buffer, length ->
+            val image = SkiaImage.makeFromEncoded(buffer.copyOf(length))
+            frame.value = image.toComposeImageBitmap()
+            image.close()
+        }
     },
 )
 
@@ -108,10 +111,12 @@ fun SessionWindow(host: Host, settings: Settings, onClose: () -> Unit, onHostLis
 private fun Screen(frame: ImageBitmap, session: Session) {
     var size by remember { mutableStateOf(IntSize.Zero) }
     var button by remember { mutableStateOf(Pointer.LEFT) }
+    // The pointer handlers outlive a frame, and a later frame may be another size.
+    val latest by rememberUpdatedState(frame)
 
     fun send(action: Int, event: PointerEvent) {
         val at = event.changes.firstOrNull()?.position ?: return
-        val (x, y) = normalize(at, size, frame) ?: return
+        val (x, y) = normalize(at, size, latest) ?: return
         session.link?.pointer(action, button, x, y)
     }
     Image(

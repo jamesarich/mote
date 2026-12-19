@@ -35,8 +35,6 @@ class SessionActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         screen = ScreenView(this)
-        // The view keeps each frame for redraws and hands back the one before it to decode into.
-        val options = BitmapFactory.Options().apply { inMutable = true }
         session = Session(
             settings = AndroidSettings(this, "toggles"),
             clipboard = object : LocalClipboard {
@@ -46,14 +44,19 @@ class SessionActivity : ComponentActivity() {
                 override fun write(label: String, text: String) = clips.setPrimaryClip(ClipData.newPlainText(label, text))
             },
             ui = { runOnUiThread(it) },
-            onFrame = { buffer, length ->
-                val bitmap = try {
-                    BitmapFactory.decodeByteArray(buffer, 0, length, options)
-                } catch (_: IllegalArgumentException) {
-                    options.inBitmap = null
-                    BitmapFactory.decodeByteArray(buffer, 0, length, options)
+            frames = {
+                // The view keeps each frame for redraws and hands back the one before it to decode into.
+                val options = BitmapFactory.Options().apply { inMutable = true }
+                val sink = { buffer: ByteArray, length: Int ->
+                    val bitmap = try {
+                        BitmapFactory.decodeByteArray(buffer, 0, length, options)
+                    } catch (_: IllegalArgumentException) {
+                        options.inBitmap = null
+                        BitmapFactory.decodeByteArray(buffer, 0, length, options)
+                    }
+                    if (bitmap != null) options.inBitmap = screen.show(bitmap)
                 }
-                if (bitmap != null) options.inBitmap = screen.show(bitmap)
+                sink
             },
             onConnected = { screen.requestFocus() },
         )

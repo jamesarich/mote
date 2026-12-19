@@ -22,15 +22,15 @@ interface LocalClipboard {
 }
 
 /**
- * One host's session: its connection, its toggles and its clipboard sync. Each platform draws [onFrame]'s
- * JPEGs, feeds input to [link], and calls [connect], [stop], [focusChanged] and [key] from its UI thread.
+ * One host's session: its connection, its toggles and its clipboard sync. Each platform draws the JPEGs given
+ * to the sink [frames] makes for each connection, feeds input to [link], and calls [connect], [stop], [focusChanged] and [key] from its UI thread.
  * [ui] runs a block on that thread.
  */
 class Session(
     private val settings: Settings,
     private val clipboard: LocalClipboard,
     private val ui: (() -> Unit) -> Unit,
-    private val onFrame: (ByteArray, Int) -> Unit,
+    private val frames: () -> (ByteArray, Int) -> Unit,
     private val onConnected: () -> Unit = {},
 ) {
     private val toggles = Toggles()
@@ -42,11 +42,11 @@ class Session(
         private set
     var clipboardSync by mutableStateOf(settings.getBoolean(CLIPBOARD, true))
         private set
-    var link: Link? = null
+    @Volatile var link: Link? = null
         private set
 
-    // The PIN a host refused. It counts toward the host's lockout, so it is not sent again.
-    private var refusedPin: String? = null
+    // The address and PIN a host refused. A try counts toward the host's lockout, so the same pair is not sent again.
+    private var refused: Pair<String, String>? = null
     private var lastClip: String? = null
     private var focused = false
 
@@ -59,15 +59,18 @@ class Session(
     /** Connects to [host], unless its PIN is the one the host just refused. */
     fun connect(host: Host) {
         stop()
-        if (host.pin == refusedPin) {
+        if (host.address to host.pin == refused) {
             phase = Phase.Failed(Failure.WrongPin)
             return
         }
+        refused = null
         phase = Phase.Connecting
+        val sink = frames()
         lateinit var mine: Link
         mine = Link(
             host.hostName, host.port, host.pin, toggles,
-            onFrame = onFrame,
+            // A connection that was replaced must not draw over its successor.
+            onFrame = { buffer, length -> if (link === mine) sink(buffer, length) },
             onClipboard = { text ->
                 ui {
                     if (link === mine && toggles.clipboard) {
@@ -91,7 +94,7 @@ class Session(
                 ui {
                     if (link === mine) {
                         link = null
-                        if (why == Failure.WrongPin) refusedPin = host.pin
+                        if (why == Failure.WrongPin) refused = host.address to host.pin
                         phase = Phase.Failed(why)
                     }
                 }
