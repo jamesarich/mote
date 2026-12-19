@@ -1,0 +1,8 @@
+product:
+  type: kmp/lib
+  platforms: [jvm, android]
+
+settings:
+  android:
+    namespace: dev.mote.protocol
+    minSdk: 26

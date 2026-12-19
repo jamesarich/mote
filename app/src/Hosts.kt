@@ -1,6 +1,7 @@
 package dev.mote.client
 
 import android.content.Context
+import dev.mote.protocol.DEFAULT_PORT
 import java.util.UUID
 
 /** A saved host. [id] stays the same when its name, address or PIN is edited. */

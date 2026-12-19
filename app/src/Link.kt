@@ -2,28 +2,18 @@ package dev.mote.client
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import dev.mote.protocol.Msg
+import dev.mote.protocol.Pointer
+import dev.mote.protocol.Wire
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
-import java.nio.ByteBuffer
 import java.util.concurrent.LinkedBlockingQueue
 import kotlin.concurrent.thread
 
-const val DEFAULT_PORT = 7878
 const val MAX_CLIP_BYTES = 60_000
-private const val MSG_HELLO = 1
-private const val MSG_POINTER = 2
-private const val MSG_SCROLL = 3
-private const val MSG_KEY = 4
-private const val MSG_TEXT = 5
-private const val MSG_CLIP_SET = 6
-private const val MSG_CLIP_ENABLE = 7
-private const val MSG_FRAME = 16
-private const val MSG_OK = 17
-private const val MSG_DENIED = 18
-private const val MSG_CLIP = 19
 private const val MAX_TEXT_CHARS = 1000
 private const val MAX_FRAME_BYTES = 16 shl 20
 
@@ -70,7 +60,7 @@ class Link(
                 socket.keepAlive = true
                 socket.connect(InetSocketAddress(host, port), 5000)
                 thread(name = "mote-write") { write() }
-                send(MSG_HELLO, pin.toByteArray())
+                send(Wire.hello(pin))
                 reason = read()
             } catch (_: Exception) {
                 if (accepted) reason = Failure.Dropped
@@ -92,13 +82,13 @@ class Link(
             if (buffer.size < length) buffer = ByteArray(length)
             input.readFully(buffer, 0, length)
             when (type) {
-                MSG_OK -> {
+                Msg.OK -> {
                     accepted = true
                     onConnected()
                 }
-                MSG_DENIED -> return Failure.WrongPin
-                MSG_CLIP -> onClipboard(String(buffer, 0, length))
-                MSG_FRAME -> {
+                Msg.DENIED -> return Failure.WrongPin
+                Msg.CLIP -> onClipboard(String(buffer, 0, length))
+                Msg.FRAME -> {
                     val bitmap = try {
                         BitmapFactory.decodeByteArray(buffer, 0, length, options)
                     } catch (_: IllegalArgumentException) {
@@ -124,54 +114,47 @@ class Link(
         }
     }
 
-    private fun send(type: Int, payload: ByteArray) {
-        if (closed) return
-        outbox.put(ByteBuffer.allocate(5 + payload.size).put(type.toByte()).putInt(payload.size).put(payload).array())
+    private fun send(message: ByteArray) {
+        if (!closed) outbox.put(message)
     }
-
-    private fun sendPointer(action: Int, button: Int, x: Float, y: Float) =
-        send(MSG_POINTER, ByteBuffer.allocate(10).put(action.toByte()).put(button.toByte()).putFloat(x).putFloat(y).array())
-
-    private fun sendKey(down: Boolean, keyCode: Int) =
-        send(MSG_KEY, ByteBuffer.allocate(5).put(if (down) 1 else 0).putInt(keyCode).array())
 
     fun pointer(action: Int, button: Int, x: Float, y: Float) {
         if (!toggles.mouse) return
-        if (action == 1) heldButton = button else if (action == 2) heldButton = -1
+        if (action == Pointer.DOWN) heldButton = button else if (action == Pointer.UP) heldButton = -1
         lastX = x
         lastY = y
-        sendPointer(action, button, x, y)
+        send(Wire.pointer(action, button, x, y))
     }
 
     fun releaseMouse() {
-        if (heldButton >= 0) sendPointer(2, heldButton, lastX, lastY)
+        if (heldButton >= 0) send(Wire.pointer(Pointer.UP, heldButton, lastX, lastY))
         heldButton = -1
     }
 
     fun releaseKeys() {
-        heldKeys.forEach { sendKey(false, it) }
+        heldKeys.forEach { send(Wire.key(false, it)) }
         heldKeys.clear()
     }
 
     fun scroll(dx: Float, dy: Float) {
-        if (toggles.mouse) send(MSG_SCROLL, ByteBuffer.allocate(8).putFloat(dx).putFloat(dy).array())
+        if (toggles.mouse) send(Wire.scroll(dx, dy))
     }
 
     fun key(down: Boolean, keyCode: Int) {
         if (!toggles.keys) return
         if (down) heldKeys.add(keyCode) else heldKeys.remove(keyCode)
-        sendKey(down, keyCode)
+        send(Wire.key(down, keyCode))
     }
 
     fun text(text: String) {
         if (!toggles.keys || text.isEmpty()) return
         val cut = text.take(MAX_TEXT_CHARS)
-        send(MSG_TEXT, (if (cut.last().isHighSurrogate()) cut.dropLast(1) else cut).toByteArray())
+        send(Wire.text(if (cut.last().isHighSurrogate()) cut.dropLast(1) else cut))
     }
 
-    fun clipboard(text: String) = send(MSG_CLIP_SET, text.toByteArray())
+    fun clipboard(text: String) = send(Wire.clipSet(text))
 
-    fun clipboardEnable(on: Boolean) = send(MSG_CLIP_ENABLE, byteArrayOf(if (on) 1 else 0))
+    fun clipboardEnable(on: Boolean) = send(Wire.clipEnable(on))
 
     fun close() {
         closed = true

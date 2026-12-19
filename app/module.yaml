@@ -1,6 +1,7 @@
 product: android/app
 
 dependencies:
+  - //protocol
   - $compose.foundation
   - $compose.ui
   - $libs.compose.material3
