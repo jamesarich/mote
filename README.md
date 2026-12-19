@@ -63,6 +63,9 @@ A panel that loses its host says why and offers Reconnect. After a refused PIN i
 | `host-mac/`, `host-linux/` | the Mac and GNOME hosts |
 | `server/`, `hostApp/` | the host rules in Kotlin, and the JVM host built on them |
 | `brand/` | the mark, colors and tagline |
+| `docs/`, `zensical.toml` | the docs site: links to the pages above, and its theme |
 | `notes/` | build rules and parked plans |
 
 Built with the [Kotlin Toolchain](https://kotlin-toolchain.org): `./kotlin build`, `./kotlin test`.
+
+Preview the docs site with `uvx --with-requirements .github/docs-requirements.txt zensical serve`.

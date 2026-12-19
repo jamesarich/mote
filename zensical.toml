@@ -1,0 +1,50 @@
+# The documentation site. Its pages are links in docs/ to the Markdown that already lives in the repository.
+[project]
+site_name = "Mote"
+site_description = "Your computers, on any screen. A small remote desktop for your own network."
+site_url = "https://jamesarich.github.io/mote/"
+repo_url = "https://github.com/jamesarich/mote"
+repo_name = "jamesarich/mote"
+site_dir = "build/site"
+extra_css = ["stylesheets/mote.css"]
+nav = [
+  { "Get started" = "index.md" },
+  { "Protocol" = "PROTOCOL.md" },
+  { "Brand" = "brand/README.md" },
+]
+
+[project.theme]
+language = "en"
+logo = "brand/mote.svg"
+favicon = "brand/mote.svg"
+features = [
+  "content.code.copy",
+  "navigation.footer",
+  "navigation.instant",
+  "navigation.top",
+  "search.highlight",
+]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+primary = "custom"
+accent = "custom"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+primary = "custom"
+accent = "custom"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to light mode"
+
+[project.markdown_extensions]
+attr_list = {}
+md_in_html = {}
+tables = {}
+toc.permalink = true
+pymdownx.highlight = {}
+pymdownx.superfences = {}

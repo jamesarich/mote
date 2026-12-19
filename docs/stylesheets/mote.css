@@ -1,0 +1,28 @@
+/* The tokens in brand/README.md and the scheme in shared/src/Theme.kt, on the site. */
+[data-md-color-primary="custom"] {
+  --md-primary-fg-color: #101826;
+  --md-primary-fg-color--light: #1b1f28;
+  --md-primary-fg-color--dark: #0b111b;
+  --md-primary-bg-color: #e8ecf4;
+  --md-primary-bg-color--light: #c3c6d0;
+}
+
+[data-md-color-scheme="default"] {
+  --md-default-bg-color: #f9f9ff;
+  --md-default-fg-color: #191c22;
+  --md-typeset-a-color: #7e5700;
+  --md-accent-fg-color: #5f4100;
+  --md-accent-fg-color--transparent: rgba(126, 87, 0, 0.1);
+}
+
+[data-md-color-scheme="slate"] {
+  --md-default-bg-color: #101826;
+  --md-default-fg-color: #e1e2eb;
+  --md-typeset-color: #e1e2eb;
+  --md-typeset-a-color: #ffb347;
+  --md-accent-fg-color: #ffcf8a;
+  --md-accent-fg-color--transparent: rgba(255, 179, 71, 0.1);
+  --md-code-bg-color: #1b1f28;
+  --md-footer-bg-color: #0b111b;
+  --md-footer-bg-color--dark: #080c13;
+}
