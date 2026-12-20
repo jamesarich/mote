@@ -1,4 +1,10 @@
 <p align="center"><img src="brand/mote.svg" width="96" alt="Mote"></p>
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-FFB347?labelColor=101826" alt="License: GPL-3.0"></a>
+  <img src="https://img.shields.io/badge/hosts-macOS%20%7C%20Linux%20%7C%20Windows-E8ECF4?labelColor=101826" alt="Hosts: macOS, Linux, Windows">
+  <img src="https://img.shields.io/badge/clients-Android%20XR%20%7C%20desktop%20%7C%20iOS-E8ECF4?labelColor=101826" alt="Clients: Android XR, desktop, iOS">
+  <a href="PROTOCOL.md"><img src="https://img.shields.io/badge/channel-TLS%201.3-E8ECF4?labelColor=101826" alt="Channel: TLS 1.3"></a>
+</p>
 
 # Mote
 
@@ -14,7 +20,7 @@ Each host shows a 10-digit pairing code, and announces itself on the network so 
 | Linux, GNOME on Wayland | `host-linux/install.sh` |
 | Windows, Linux on X11 | `./kotlin run -m hostApp` |
 
-- **Mac:** allow Screen Recording, Accessibility and Local Network when asked, then reopen Mote. The address and pairing code are in its menu-bar item, which also says if a permission is missing. `Mote.app/Contents/MacOS/mote pin` prints them.
+- **Mac:** allow Screen Recording, Accessibility and Local Network when asked, then reopen Mote. The address and pairing code are in its menu-bar item, which also says if a permission is missing. `Mote.app/Contents/MacOS/mote pin` prints them. Mote does not start at login; open it again after a restart.
 - **GNOME:** installs a user service that starts with your session. `host-linux/mote.py pin` prints the address and pairing code again. It is found on the network when Avahi is running.
 - **Windows, X11:** prints the address and pairing code when it starts; `./kotlin run -m hostApp -- pin` prints them again.
 
@@ -24,7 +30,7 @@ Each host shows a 10-digit pairing code, and announces itself on the network so 
 | --- | --- |
 | Android, Android XR | `./kotlin build -m androidApp`, then `adb install -g build/tasks/_androidApp_buildAndroidDebug/gradle-project-debug.apk` |
 | Mac, Linux, Windows | `./kotlin run -m desktopApp` |
-| iPhone, iPad | `./kotlin build -m iosApp` (builds; not yet run on a device) |
+| iPhone, iPad | `./kotlin build -m iosApp` on a Mac (builds; not yet run on a device) |
 
 Hosts on the same network appear under **On this network**: choose one and enter its pairing code. If a host is not listed, choose **Add host** and enter its address too. The code is typed once; the client remembers the host after that.
 
@@ -35,7 +41,7 @@ To skip the form, the desktop client takes `-- --host <ip> --code <pairing code>
 The button at the top opens the toolbar:
 
 - **Mouse** and **Keyboard input** stop that input from reaching the host.
-- **Clipboard sync** copies text both ways, up to 60 kB.
+- **Clipboard sync** copies text both ways. Text over 4 kB is not sent to the host.
 - **On-screen keyboard** (Android, iOS) types text. Shortcuts need a hardware keyboard.
 - **Switch display** appears when the host has more than one.
 
