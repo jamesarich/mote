@@ -34,6 +34,7 @@ A host advertises the DNS-SD service `_mote._tcp` over mDNS with its port, named
 | 7 | clipEnable | u8, 1 to receive the host clipboard and allow clipSet. Off by default. |
 | 8 | requestKeyframe | Empty. |
 | 9 | selectDisplay | id u32, one of the ids in the last displays message. An unknown id is ignored. |
+| 10 | ping | sent u64: any number the client chooses, usually its own clock in microseconds. |
 
 Codec ids: 0 jpeg, 1 h264, 2 hevc. `codecs` lists what the client can decode, most preferred first. Every host and client supports jpeg whether listed or not.
 
@@ -48,6 +49,7 @@ Codec ids: 0 jpeg, 1 h264, 2 hevc. `codecs` lists what the client can decode, mo
 | 20 | displays | selected u32, count u8, then per display: id u32, width u16, height u16 (pixels), primary u8 (0 or 1), nameLength u8, name UTF-8. |
 | 21 | cursorPos | x f32, y f32 (0..1 across the selected display, may fall outside while the cursor is elsewhere), visible u8 (0 or 1). |
 | 22 | cursorShape | format u8 (0 RGBA, 1 PNG), hotX u16, hotY u16, width u16, height u16 (1..256), image. The hotspot is in image pixels inside the image. RGBA is width x height x 4 bytes, straight alpha, rows top to bottom. PNG is a whole PNG file. |
+| 23 | pong | sent u64 from the ping, then hostMicros u64: the host's clock when it answered, the same clock frame `pts` is on. |
 
 ## Session
 
@@ -70,6 +72,12 @@ Encoder rules for h264 and hevc, for low latency:
 - No periodic keyframes.
 - A keyframe is sent when a client joins, when the host dropped a frame for that client, when the client sends requestKeyframe, and after selectDisplay.
 - A client drops delta frames until its first keyframe, and sends requestKeyframe on any decode error.
+
+## Timing
+
+- A host answers every ping with a pong, in order, ahead of any video it has queued.
+- With `sent` and the arrival time `received` on its own clock, a client has the round trip, `received - sent`, and the host clock's lead over its own, `hostMicros - (sent + received) / 2`.
+- A frame's age on arrival is the client's clock plus that lead, minus the frame's `pts`.
 
 ## Clipboard
 

@@ -68,4 +68,18 @@ class ClipTest {
         assertEquals(ClipKind.GIF, ClipContent.image(gif)?.kind)
         assertNull(ClipContent.image("BM".encodeToByteArray()))
     }
+
+    // PROTOCOL.md: ping is sent u64; pong is that u64 then hostMicros u64.
+    @Test
+    fun pingAndPongCarryTheirTimes() {
+        assertEquals(ClientMessage.Ping(0x0102030405060708), Decode.client(Msg.PING, bytes(1, 2, 3, 4, 5, 6, 7, 8)))
+        assertEquals(
+            HostMessage.Pong(1, 0x0102030405060708),
+            Decode.host(Msg.PONG, bytes(0, 0, 0, 0, 0, 0, 0, 1, 1, 2, 3, 4, 5, 6, 7, 8)),
+        )
+        assertEquals(listOf(10, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 5), Wire.ping(5).map { it.toInt() })
+        assertEquals(listOf(23, 0, 0, 0, 16, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 1, 0), Wire.pong(5, 256).map { it.toInt() })
+        assertNull(Decode.client(Msg.PING, bytes(1, 2, 3, 4, 5, 6, 7)))
+        assertNull(Decode.host(Msg.PONG, ByteArray(17)))
+    }
 }

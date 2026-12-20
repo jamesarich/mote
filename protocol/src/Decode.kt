@@ -12,6 +12,7 @@ public object Decode {
         Msg.CLIP_ENABLE -> flag(payload, length, 0, 1)?.let { ClientMessage.ClipEnable(it) }
         Msg.REQUEST_KEYFRAME -> if (length == 0) ClientMessage.RequestKeyframe else null
         Msg.SELECT_DISPLAY -> if (length == 4) ClientMessage.SelectDisplay(getInt(payload, 0)) else null
+        Msg.PING -> if (length == 8) ClientMessage.Ping(getLong(payload, 0)) else null
         else -> null
     }
 
@@ -23,6 +24,7 @@ public object Decode {
         Msg.DISPLAYS -> displays(payload, length)
         Msg.CURSOR_POS -> cursorPos(payload, length)
         Msg.CURSOR_SHAPE -> cursorShape(payload, length)
+        Msg.PONG -> if (length == 16) HostMessage.Pong(getLong(payload, 0), getLong(payload, 8)) else null
         else -> null
     }
 

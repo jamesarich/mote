@@ -2,6 +2,7 @@ package dev.mote.client
 
 import dev.mote.protocol.ClipContent
 import dev.mote.protocol.Codec
+import kotlin.time.TimeSource
 import dev.mote.protocol.Decode
 import dev.mote.protocol.FrameFlags
 import dev.mote.protocol.HEADER_BYTES
@@ -96,6 +97,21 @@ class Link(
 
     @Volatile private var bytes = 0L
 
+    private val started = TimeSource.Monotonic.markNow()
+
+    /** The latest round trip and clock lead, or null before the first pong. */
+    @Volatile var timing: Timing? = null
+        private set
+
+    /** How old the latest frame was when it arrived, or -1 before there is a timing. */
+    @Volatile var frameAgeMicros = -1L
+        private set
+
+    private fun micros() = started.elapsedNow().inWholeMicroseconds
+
+    /** Asks the host for a pong, which refreshes [timing]. */
+    fun ping() = send(Wire.ping(micros()))
+
     /** The video received so far. */
     fun counters() = Counters(frames, keyframes, bytes)
     private val mutableState = MutableStateFlow<LinkState>(LinkState.Connecting)
@@ -181,6 +197,7 @@ class Link(
                 try {
                     video.frame(flags and FrameFlags.KEYFRAME != 0, pts, buffer, FRAME_HEADER_BYTES, length - FRAME_HEADER_BYTES)
                     frames++
+                    timing?.let { frameAgeMicros = frameAge(micros(), it, pts) }
                     if (flags and FrameFlags.KEYFRAME != 0) keyframes++
                     bytes += length
                 } catch (e: CancellationException) {
@@ -209,6 +226,7 @@ class Link(
                 is HostMessage.Displays -> mutableDisplays.value = message
                 is HostMessage.CursorShape -> if (cursorChannel) mutableCursorShape.value = message else return Failure.BadData
                 is HostMessage.CursorPos -> if (cursorChannel) mutableCursorPosition.value = message else return Failure.BadData
+                is HostMessage.Pong -> timing = timing(message.sent, micros(), message.hostMicros)
                 else -> return Failure.BadData
             }
         }

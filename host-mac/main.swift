@@ -30,12 +30,14 @@ enum Msg {
     static let clipEnable: UInt8 = 7
     static let requestKeyframe: UInt8 = 8
     static let selectDisplay: UInt8 = 9
+    static let ping: UInt8 = 10
     static let frame: UInt8 = 16
     static let ok: UInt8 = 17
     static let denied: UInt8 = 18
     static let clip: UInt8 = 19
     static let displays: UInt8 = 20
     static let cursorPos: UInt8 = 21
+    static let pong: UInt8 = 23
     static let cursorShape: UInt8 = 22
 }
 
@@ -782,6 +784,11 @@ final class Server: @unchecked Sendable {
         case Msg.selectDisplay:
             guard b.count == 4 else { return close(c) }
             if c.ready { select(u32(b, 0)) }
+        case Msg.ping:
+            guard b.count == 8 else { return close(c) }
+            var answer = Data(b)
+            answer.put64(nowMicros())
+            c.conn.send(content: packet(Msg.pong, answer), completion: .contentProcessed { _ in })
         default:
             return close(c)
         }

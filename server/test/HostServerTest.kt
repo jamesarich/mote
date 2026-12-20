@@ -297,6 +297,21 @@ class HostServerTest {
         }
     }
 
+    // PROTOCOL.md, Timing: a pong carries the ping's number and the host's clock when it answered.
+    @Test
+    fun aPingIsAnsweredWithItsNumberAndTheHostClock() = realTest {
+        withServer { port ->
+            val client = TestClient.join(port)
+            assertNotNull(client.readUntil(Msg.OK))
+            val before = System.nanoTime() / 1000
+            client.send(Wire.ping(42))
+            val pong = client.readUntil(Msg.PONG) as HostMessage.Pong
+            assertEquals(42, pong.sent)
+            assertTrue(pong.hostMicros in before..System.nanoTime() / 1000)
+            client.close()
+        }
+    }
+
     @Test
     fun clipboardIsIgnoredUnlessTheClientEnabledIt() = realTest {
         val clipboard = FakeClipboard()

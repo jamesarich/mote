@@ -49,6 +49,8 @@
     <string name="stats_codec">%1$s</string>
     <string name="stats_rate">%1$d frames/s, %2$s Mbit/s</string>
     <string name="stats_keyframes">%1$d keyframes</string>
+    <string name="stats_timing">round trip %1$s ms, picture %2$s ms old</string>
+    <string name="stats_timing_waiting">round trip not measured yet</string>
     <string name="stats_host">%1$s, key %2$s</string>
     <string name="on_screen_keyboard">On-screen keyboard</string>
     <string name="switch_display">Switch display</string>

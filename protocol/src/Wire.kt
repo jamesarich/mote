@@ -32,6 +32,7 @@ public object Msg {
     public const val CLIP_ENABLE: Int = 7
     public const val REQUEST_KEYFRAME: Int = 8
     public const val SELECT_DISPLAY: Int = 9
+    public const val PING: Int = 10
     public const val FRAME: Int = 16
     public const val OK: Int = 17
     public const val DENIED: Int = 18
@@ -39,6 +40,7 @@ public object Msg {
     public const val DISPLAYS: Int = 20
     public const val CURSOR_POS: Int = 21
     public const val CURSOR_SHAPE: Int = 22
+    public const val PONG: Int = 23
 }
 
 public object Pointer {
@@ -187,6 +189,19 @@ public object Wire {
     }
 
     /** [x] and [y] are 0..1 across the selected display. */
+    public fun ping(sent: Long): ByteArray {
+        val payload = ByteArray(8)
+        putLong(payload, 0, sent)
+        return message(Msg.PING, payload)
+    }
+
+    public fun pong(sent: Long, hostMicros: Long): ByteArray {
+        val payload = ByteArray(16)
+        putLong(payload, 0, sent)
+        putLong(payload, 8, hostMicros)
+        return message(Msg.PONG, payload)
+    }
+
     public fun cursorPos(x: Float, y: Float, visible: Boolean): ByteArray {
         val payload = ByteArray(9)
         putInt(payload, 0, x.toRawBits())

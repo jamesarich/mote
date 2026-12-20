@@ -236,6 +236,7 @@ private fun StatsPanel(host: Host, session: Session, display: DisplayInfo?, modi
     LaunchedEffect(link) {
         var mark = TimeSource.Monotonic.markNow()
         while (true) {
+            link.ping()
             delay(1000)
             val next = link.counters()
             rate = rates(now, next, mark.elapsedNow().inWholeMilliseconds)
@@ -251,6 +252,8 @@ private fun StatsPanel(host: Host, session: Session, display: DisplayInfo?, modi
         },
         stringResource(Res.string.stats_rate, rate.framesPerSecond, megabits(rate.kilobitsPerSecond)),
         stringResource(Res.string.stats_keyframes, now.keyframes.toInt()),
+        link.timing?.let { stringResource(Res.string.stats_timing, millis(it.roundTripMicros), millis(link.frameAgeMicros)) }
+            ?: stringResource(Res.string.stats_timing_waiting),
         open.security,
         stringResource(Res.string.stats_host, host.address, open.fingerprint.take(8)),
     )

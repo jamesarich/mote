@@ -359,6 +359,7 @@ class HostServer(
             is ClientMessage.ClipEnable -> clipEnable(scope, client, message.on)
             ClientMessage.RequestKeyframe -> requestKeyframe(client)
             is ClientMessage.SelectDisplay -> selectDisplay(scope, client, message.id)
+            is ClientMessage.Ping -> client.outbox.control(Wire.pong(message.sent, System.nanoTime() / 1000))
         }
         return true
     }

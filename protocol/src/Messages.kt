@@ -26,6 +26,8 @@ public sealed interface ClientMessage {
     public data object RequestKeyframe : ClientMessage
 
     public data class SelectDisplay(val id: Int) : ClientMessage
+
+    public data class Ping(val sent: Long) : ClientMessage
 }
 
 public sealed interface HostMessage {
@@ -45,6 +47,8 @@ public sealed interface HostMessage {
     public data class Displays(val selected: Int, val displays: List<DisplayInfo>) : HostMessage
 
     public data class CursorPos(val x: Float, val y: Float, val visible: Boolean) : HostMessage
+
+    public data class Pong(val sent: Long, val hostMicros: Long) : HostMessage
 
     public class CursorShape(
         public val format: Int,

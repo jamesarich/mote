@@ -69,6 +69,17 @@ class TrustTest {
         assertEquals("2.4", megabits(2449))
         assertEquals("0.0", megabits(99))
     }
+
+    // PROTOCOL.md, Timing: round trip is received - sent, the host's lead is hostMicros - (sent + received) / 2,
+    // and a frame's age is the client's clock plus the lead minus pts.
+    @Test
+    fun timingComesFromOnePingAndItsPong() {
+        val timing = timing(sent = 1_000, received = 5_000, hostMicros = 903_000)
+        assertEquals(Timing(roundTripMicros = 4_000, leadMicros = 900_000), timing)
+        assertEquals(30_000, frameAge(now = 10_000, timing = timing, pts = 880_000))
+        assertEquals("4.0", millis(4_000))
+        assertEquals("0.0", millis(-5))
+    }
 }
 
 private class MemorySettings : Settings {

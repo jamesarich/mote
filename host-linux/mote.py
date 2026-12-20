@@ -39,6 +39,7 @@ SEND_BUFFER = 256 * 1024
 
 HELLO, POINTER, SCROLL, KEY, TEXT, CLIP_SET, CLIP_ENABLE, REQUEST_KEYFRAME, SELECT_DISPLAY = range(1, 10)
 FRAME, OK, DENIED, CLIP, DISPLAYS = 16, 17, 18, 19, 20
+PING, PONG = 10, 23
 JPEG, H264, HEVC = 0, 1, 2
 
 RD = "org.gnome.Mutter.RemoteDesktop"
@@ -507,6 +508,13 @@ class Desktop:
             return False
 
         branch.pad.add_probe(Gst.PadProbeType.IDLE, unlink)
+
+    def clock_micros(self, key):
+        """The time on the clock the frames of [key] are stamped with."""
+        with self.lock:
+            branch = self.branches.get(key)
+        clock = branch.bin.get_clock() if branch is not None else None
+        return clock.get_time() // 1000 if clock is not None else time.monotonic_ns() // 1000
 
     def force_keyframe(self, key):
         with self.lock:
@@ -1013,6 +1021,10 @@ class Server:
             if len(b) != 4:
                 raise Malformed
             self.select_display(struct.unpack(">I", b)[0])
+        elif kind == PING:
+            if len(b) != 8:
+                raise Malformed
+            c.send(packet(PONG, b + struct.pack(">Q", self.desktop.clock_micros(c.key))))
         else:
             raise Malformed
 
