@@ -14,18 +14,18 @@ Numbers in payloads are big-endian; f32 is IEEE 754 bits. A host closes a connec
 - A host makes a key and a self-signed certificate once and keeps them. Its fingerprint is the SHA-256 of the certificate in DER. Names and dates in the certificate mean nothing.
 - A host shows a pairing code: its PIN, then 4 check digits. The check digits are the first 4 bytes of HMAC-SHA256(key: the PIN as text, message: the 32-byte fingerprint) read as a big-endian u32, modulo 10000, padded to 4 digits.
 - Pairing: a client that has no fingerprint for the host computes the check digits from the typed PIN and the certificate it was offered. When they differ from the typed ones it closes without sending anything. Otherwise it keeps the fingerprint and sends hello.
-- Afterwards the client closes any connection whose certificate does not have the kept fingerprint, before sending anything.
+- Afterwards the client closes any connection whose certificate does not have the kept fingerprint, before sending anything. It drops a kept fingerprint only when its user enters another address or code for the host.
 - Nothing derived from the PIN is sent outside the TLS connection.
 
 ## Discovery
 
-A host advertises the DNS-SD service `_mote._tcp` over mDNS with its port, named after the computer. It carries no TXT records. A client lists what it finds as places to pair with; it trusts nothing from the advertisement.
+A host advertises the DNS-SD service `_mote._tcp` over mDNS with its port, named after the computer. It carries no TXT records. A client lists what it finds as places to pair with, at most 32 of them; it trusts nothing from the advertisement.
 
 ## Client to host
 
 | Type | Name | Payload |
 | --- | --- | --- |
-| 1 | hello | flags u8 (bit 0 wantCursor), maxWidth u16, maxHeight u16 (0 is no limit), codecCount u8 (0..3), codecs u8 each, PIN UTF-8 (at most 64 bytes) to the end. Must be the first message, within 5 seconds. |
+| 1 | hello | flags u8 (bit 0 wantCursor), maxWidth u16, maxHeight u16 (0 is no limit), codecCount u8 (0..3), codecs u8 each, PIN UTF-8 (at most 64 bytes) to the end. Must be the first message, within 5 seconds of connecting, the TLS handshake included. |
 | 2 | pointer | action u8 (0 move, 1 down, 2 up), button u8 (0 left, 1 right, 2 middle), x f32, y f32. Position is 0..1 across the selected display. |
 | 3 | scroll | dx f32, dy f32 in wheel notches, with Android's axis signs (positive dy scrolls up, positive dx right). |
 | 4 | key | down u8 (0 or 1), Android `KeyEvent` keycode i32. |
@@ -73,7 +73,7 @@ Encoder rules for h264 and hevc, for low latency:
 
 ## Host rules
 
-- Nothing but hello is read before the PIN is accepted. Ten wrong PINs refuse every hello until the host restarts.
+- Nothing but hello is read before the PIN is accepted. After ten wrong PINs a host refuses every hello until it restarts.
 - Capture runs only while a client is connected. A new client gets the latest picture at once, since frames may only arrive when the screen changes.
 - Drop rule: with jpeg a host sends each client the newest frame and drops the ones it could not send in time. With h264 and hevc a host that could not send a frame in time drops every frame for that client until its next keyframe, and forces one.
 - When the client asked for the cursor channel, the host leaves the cursor out of the video and sends cursorPos at input rate and cursorShape whenever the shape changes. Otherwise the host draws the cursor into the video where it can and sends neither.

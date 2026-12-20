@@ -26,7 +26,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 
-const val MAX_CLIP_BYTES = 60_000
 private const val MAX_TEXT_CHARS = 1000
 private const val FRAME_HEADER_BYTES = 9
 private const val CONNECT_MILLIS = 5000L

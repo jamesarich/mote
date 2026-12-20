@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.mote.protocol.HostMessage
+import dev.mote.protocol.MAX_TEXT_BYTES
 import kotlin.concurrent.Volatile
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineScope
@@ -181,7 +182,7 @@ class Session(
         val active = link ?: return
         if (phase != Phase.Connected || !toggles.clipboard || !focused) return
         val text = clipboard.read() ?: return
-        if (text.isEmpty() || text == lastClip || text.encodeToByteArray().size > MAX_CLIP_BYTES) return
+        if (text.isEmpty() || text == lastClip || text.encodeToByteArray().size > MAX_TEXT_BYTES) return
         lastClip = text
         active.clipboard(text)
     }
