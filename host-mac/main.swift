@@ -14,7 +14,9 @@ let maxAuthFailures = 10
 let maxClientPayload = 65536
 let maxText = 4096
 let maxPin = 64
-let maxClipBytes = 1 << 16
+let maxClipText = 1 << 20
+let maxClipImage = 8 << 20
+let maxClipPixels = 7680 * 4320
 let maxQueuedFrames = 2
 let keyRequestInterval = 0.5
 
@@ -604,9 +606,8 @@ final class Server: @unchecked Sendable {
         guard pb.changeCount != clipChange else { return }
         clipChange = pb.changeCount
         let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
-        guard pb.types?.contains(concealed) != true, let s = pb.string(forType: .string),
-              !s.isEmpty, s.utf8.count <= maxClipBytes else { return }
-        let message = packet(Msg.clip, Data(s.utf8))
+        guard pb.types?.contains(concealed) != true, let content = clipContent(pb) else { return }
+        let message = packet(Msg.clip, content)
         q.async {
             for c in self.clients.values where c.ready && c.clipboard {
                 c.conn.send(content: message, completion: .contentProcessed { _ in })
@@ -643,11 +644,20 @@ final class Server: @unchecked Sendable {
         }
     }
 
-    private func setClipboard(_ s: String) {
+    private func setClipboard(_ kind: UInt8, _ data: Data) {
         DispatchQueue.main.async {
             let pb = NSPasteboard.general
-            pb.clearContents()
-            pb.setString(s, forType: .string)
+            if kind == Clip.text {
+                guard let s = String(data: data, encoding: .utf8) else { return }
+                pb.clearContents()
+                pb.setString(s, forType: .string)
+            } else {
+                guard (1...maxClipPixels).contains(imagePixels(data)) else { return }
+                pb.clearContents()
+                pb.setData(data, forType: Clip.type(kind))
+                // Most apps paste TIFF or PNG only.
+                if kind != Clip.png, let tiff = NSImage(data: data)?.tiffRepresentation { pb.setData(tiff, forType: .tiff) }
+            }
             self.clipChange = pb.changeCount
         }
     }
@@ -717,7 +727,8 @@ final class Server: @unchecked Sendable {
             guard let data, data.count == 5 else { return self.close(c) }
             let head = [UInt8](data)
             let length = Int(u32(head, 1))
-            guard length <= maxClientPayload else { return self.close(c) }
+            let limit = c.authed && head[0] == Msg.clipSet ? maxClipImage + 1 : maxClientPayload
+            guard length <= limit else { return self.close(c) }
             if length == 0 {
                 self.handle(c, head[0], [])
                 return
@@ -758,8 +769,8 @@ final class Server: @unchecked Sendable {
             guard b.count <= maxText, let s = String(bytes: b, encoding: .utf8) else { return close(c) }
             input.text(s)
         case Msg.clipSet:
-            guard b.count <= maxText, let s = String(bytes: b, encoding: .utf8) else { return close(c) }
-            if c.clipboard { setClipboard(s) }
+            guard let kind = b.first, clipValid(kind, b.dropFirst()) else { return close(c) }
+            if c.clipboard && b.count > 1 { setClipboard(kind, Data(b.dropFirst())) }
         case Msg.clipEnable:
             guard b.count == 1, b[0] <= 1 else { return close(c) }
             c.clipboard = b[0] != 0
@@ -979,6 +990,62 @@ func sameText(_ a: String, _ b: String) -> Bool {
     var difference = UInt8(x.count == y.count ? 0 : 1)
     for i in 0..<max(x.count, y.count) { difference |= (i < x.count ? x[i] : 0) ^ (i < y.count ? y[i] : 0) }
     return difference == 0
+}
+
+/// Clipboard content kinds in PROTOCOL.md.
+enum Clip {
+    static let text: UInt8 = 0
+    static let png: UInt8 = 1
+    static let jpeg: UInt8 = 2
+    static let gif: UInt8 = 3
+    static let jpegType = NSPasteboard.PasteboardType("public.jpeg")
+    static let gifType = NSPasteboard.PasteboardType("com.compuserve.gif")
+
+    static func type(_ kind: UInt8) -> NSPasteboard.PasteboardType {
+        kind == jpeg ? jpegType : kind == gif ? gifType : .png
+    }
+}
+
+/// Whether a clipSet payload's kind and data keep to PROTOCOL.md.
+func clipValid(_ kind: UInt8, _ data: ArraySlice<UInt8>) -> Bool {
+    switch kind {
+    case Clip.text: return data.count <= maxClipText && String(bytes: data, encoding: .utf8) != nil
+    case Clip.png: return data.count <= maxClipImage && data.starts(with: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+    case Clip.jpeg: return data.count <= maxClipImage && data.starts(with: [0xFF, 0xD8, 0xFF])
+    case Clip.gif: return data.count <= maxClipImage && (data.starts(with: Array("GIF87a".utf8)) || data.starts(with: Array("GIF89a".utf8)))
+    default: return false
+    }
+}
+
+func imagePixels(_ data: Data) -> Int {
+    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+          let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+          let width = properties[kCGImagePropertyPixelWidth] as? Int,
+          let height = properties[kCGImagePropertyPixelHeight] as? Int else { return 0 }
+    return width * height
+}
+
+/// The pasteboard as a clip payload (kind, then data) that may be sent, or nil. Text wins over an image.
+func clipContent(_ pb: NSPasteboard) -> Data? {
+    if let s = pb.string(forType: .string), !s.isEmpty {
+        return s.utf8.count <= maxClipText ? Data([Clip.text]) + Data(s.utf8) : nil
+    }
+    var kind = Clip.png
+    var image: Data?
+    for candidate in [Clip.gif, Clip.jpeg, Clip.png] {
+        // Only what the copying app declared: the pasteboard can make other formats up on request.
+        if pb.types?.contains(Clip.type(candidate)) == true, let data = pb.data(forType: Clip.type(candidate)) {
+            kind = candidate
+            image = data
+            break
+        }
+    }
+    if image == nil, let tiff = pb.data(forType: .tiff), (1...maxClipPixels).contains(imagePixels(tiff)) {
+        image = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
+    }
+    guard let image, image.count <= maxClipImage, clipValid(kind, ArraySlice(image)),
+          (1...maxClipPixels).contains(imagePixels(image)) else { return nil }
+    return Data([kind]) + image
 }
 
 func pairingCode(pin: String, fingerprint: Data) -> String {

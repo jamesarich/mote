@@ -19,7 +19,7 @@ public sealed interface ClientMessage {
 
     public data class TextInput(val text: String) : ClientMessage
 
-    public data class ClipSet(val text: String) : ClientMessage
+    public data class ClipSet(val content: ClipContent) : ClientMessage
 
     public data class ClipEnable(val on: Boolean) : ClientMessage
 
@@ -40,7 +40,7 @@ public sealed interface HostMessage {
         override fun hashCode(): Int = (keyframe.hashCode() * 31 + ptsMicros.hashCode()) * 31 + data.contentHashCode()
     }
 
-    public data class Clip(val text: String) : HostMessage
+    public data class Clip(val content: ClipContent) : HostMessage
 
     public data class Displays(val selected: Int, val displays: List<DisplayInfo>) : HostMessage
 

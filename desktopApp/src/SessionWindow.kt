@@ -17,8 +17,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.rememberWindowState
 import java.awt.Toolkit
-import java.awt.datatransfer.DataFlavor
-import java.awt.datatransfer.StringSelection
+import dev.mote.protocol.AwtClip
+import dev.mote.protocol.ClipContent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.swing.Swing
 import dev.mote.resources.Res
@@ -26,13 +26,12 @@ import dev.mote.resources.mote_mark
 import org.jetbrains.compose.resources.painterResource
 
 private object AwtClipboard : LocalClipboard {
-    override fun read(): String? = runCatching {
-        Toolkit.getDefaultToolkit().systemClipboard.getData(DataFlavor.stringFlavor) as? String
-    }.getOrNull()
+    override fun read(): ClipContent? = AwtClip.read(Toolkit.getDefaultToolkit().systemClipboard)
 
-    override fun write(label: String, text: String) {
+    override fun write(label: String, content: ClipContent) {
+        val contents = AwtClip.transferable(content) ?: return
         try {
-            Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
+            Toolkit.getDefaultToolkit().systemClipboard.setContents(contents, null)
         } catch (_: IllegalStateException) {
         }
     }

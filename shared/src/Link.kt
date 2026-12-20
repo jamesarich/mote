@@ -1,5 +1,6 @@
 package dev.mote.client
 
+import dev.mote.protocol.ClipContent
 import dev.mote.protocol.Codec
 import dev.mote.protocol.Decode
 import dev.mote.protocol.FrameFlags
@@ -87,7 +88,7 @@ class Link(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val outbox = Channel<ByteArray>(Channel.UNLIMITED)
-    private val clipChannel = Channel<String>(Channel.CONFLATED)
+    private val clipChannel = Channel<ClipContent>(Channel.CONFLATED)
     private val mutableState = MutableStateFlow<LinkState>(LinkState.Connecting)
     private val mutableDisplays = MutableStateFlow<HostMessage.Displays?>(null)
     private val mutableCursorShape = MutableStateFlow<HostMessage.CursorShape?>(null)
@@ -96,7 +97,7 @@ class Link(
     val state: StateFlow<LinkState> = mutableState.asStateFlow()
 
     /** The host's clipboard each time it changes; only the newest is kept while nobody collects. */
-    val clips: Flow<String> = clipChannel.receiveAsFlow()
+    val clips: Flow<ClipContent> = clipChannel.receiveAsFlow()
 
     val displays: StateFlow<HostMessage.Displays?> = mutableDisplays.asStateFlow()
     val cursorShape: StateFlow<HostMessage.CursorShape?> = mutableCursorShape.asStateFlow()
@@ -189,7 +190,7 @@ class Link(
             val cursorChannel = (mutableState.value as? LinkState.Open)?.cursorChannel == true
             when (message) {
                 is HostMessage.Clip -> {
-                    val _ = clipChannel.trySend(message.text)
+                    val _ = clipChannel.trySend(message.content)
                 }
                 is HostMessage.Displays -> mutableDisplays.value = message
                 is HostMessage.CursorShape -> if (cursorChannel) mutableCursorShape.value = message else return Failure.BadData
@@ -246,7 +247,7 @@ class Link(
         send(Wire.text(if (cut.last().isHighSurrogate()) cut.dropLast(1) else cut))
     }
 
-    fun clipboard(text: String) = send(Wire.clipSet(text))
+    fun clipboard(content: ClipContent) = send(Wire.clipSet(content))
 
     fun clipboardEnable(on: Boolean) = send(Wire.clipEnable(on))
 

@@ -9,6 +9,12 @@ public const val MAX_CLIENT_PAYLOAD: Int = 65536
 /** A client closes a connection that receives a payload over this many bytes. */
 public const val MAX_HOST_PAYLOAD: Int = 16 * 1024 * 1024
 public const val MAX_TEXT_BYTES: Int = 4096
+public const val MAX_CLIP_TEXT_BYTES: Int = 1 shl 20
+public const val MAX_CLIP_IMAGE_BYTES: Int = 8 shl 20
+public const val MAX_CLIP_PIXELS: Long = 7680L * 4320L
+
+/** The largest payload a host accepts for a message of [type]. */
+public fun maxClientPayload(type: Int): Int = if (type == Msg.CLIP_SET) 1 + MAX_CLIP_IMAGE_BYTES else MAX_CLIENT_PAYLOAD
 public const val MAX_PIN_BYTES: Int = 64
 public const val MAX_CODECS: Int = 3
 public const val MAX_DISPLAYS: Int = 255
@@ -127,7 +133,7 @@ public object Wire {
 
     public fun text(text: String): ByteArray = message(Msg.TEXT, text.encodeToByteArray())
 
-    public fun clipSet(text: String): ByteArray = message(Msg.CLIP_SET, text.encodeToByteArray())
+    public fun clipSet(content: ClipContent): ByteArray = message(Msg.CLIP_SET, clipPayload(content))
 
     public fun clipEnable(on: Boolean): ByteArray = message(Msg.CLIP_ENABLE, byteArrayOf(if (on) 1 else 0))
 
@@ -153,7 +159,14 @@ public object Wire {
         return message(Msg.FRAME, payload)
     }
 
-    public fun clip(text: String): ByteArray = message(Msg.CLIP, text.encodeToByteArray())
+    public fun clip(content: ClipContent): ByteArray = message(Msg.CLIP, clipPayload(content))
+
+    private fun clipPayload(content: ClipContent): ByteArray {
+        val payload = ByteArray(1 + content.data.size)
+        payload[0] = content.kind.toByte()
+        content.data.copyInto(payload, 1)
+        return payload
+    }
 
     public fun displays(selected: Int, displays: List<DisplayInfo>): ByteArray {
         val names = displays.map { it.name.encodeToByteArray() }

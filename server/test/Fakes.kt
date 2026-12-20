@@ -1,5 +1,6 @@
 package dev.mote.server
 
+import dev.mote.protocol.ClipContent
 import dev.mote.protocol.Decode
 import dev.mote.protocol.DisplayInfo
 import dev.mote.protocol.HEADER_BYTES
@@ -112,14 +113,14 @@ class FakeInput : InputSink {
 
 /** Reports every write as a change, as a real clipboard does. */
 class FakeClipboard : HostClipboard {
-    val changes = MutableSharedFlow<String>(extraBufferCapacity = 16)
-    val written = CopyOnWriteArrayList<String>()
+    val changes = MutableSharedFlow<ClipContent>(extraBufferCapacity = 16)
+    val written = CopyOnWriteArrayList<ClipContent>()
 
-    override val text: Flow<String> = changes
+    override val content: Flow<ClipContent> = changes
 
-    override fun write(text: String) {
-        written.add(text)
-        changes.tryEmit(text)
+    override fun write(content: ClipContent) {
+        written.add(content)
+        changes.tryEmit(content)
     }
 }
 

@@ -6,7 +6,7 @@ One TLS connection per session, TCP port 7878 by default. Inside it every messag
 type u8 | length u32 big-endian | payload
 ```
 
-Numbers in payloads are big-endian; f32 is IEEE 754 bits. A host closes a connection that sends a payload over 65536 bytes. A client closes a connection that receives one over 16777216 bytes. A message whose payload does not match its layout exactly (wrong length, undefined enum value or flag bit, invalid UTF-8) closes the connection; unknown types do too.
+Numbers in payloads are big-endian; f32 is IEEE 754 bits. A host closes a connection that sends a payload over 65536 bytes, or a clipSet payload over 8388609 bytes. A client closes a connection that receives one over 16777216 bytes. A message whose payload does not match its layout exactly (wrong length, undefined enum value or flag bit, invalid UTF-8) closes the connection; unknown types do too.
 
 ## Channel
 
@@ -30,7 +30,7 @@ A host advertises the DNS-SD service `_mote._tcp` over mDNS with its port, named
 | 3 | scroll | dx f32, dy f32 in wheel notches, with Android's axis signs (positive dy scrolls up, positive dx right). |
 | 4 | key | down u8 (0 or 1), Android `KeyEvent` keycode i32. |
 | 5 | text | UTF-8 text to type as is, at most 4096 bytes. A newline is the Return key. |
-| 6 | clipSet | UTF-8 text that becomes the host clipboard, at most 4096 bytes. Ignored unless clipboard is enabled. |
+| 6 | clipSet | kind u8, data to the end, as under Clipboard. It becomes the host clipboard. Ignored unless clipboard is enabled. |
 | 7 | clipEnable | u8, 1 to receive the host clipboard and allow clipSet. Off by default. |
 | 8 | requestKeyframe | Empty. |
 | 9 | selectDisplay | id u32, one of the ids in the last displays message. An unknown id is ignored. |
@@ -44,7 +44,7 @@ Codec ids: 0 jpeg, 1 h264, 2 hevc. `codecs` lists what the client can decode, mo
 | 16 | frame | flags u8 (bit 0 keyframe), pts u64, data. `pts` is microseconds on the host's monotonic clock. `data` is per the chosen codec below. |
 | 17 | ok | codec u8, flags u8 (bit 0 cursorChannel). The PIN was accepted. |
 | 18 | denied | Empty. Sent one second after a wrong PIN, then the host closes. |
-| 19 | clip | UTF-8 host clipboard, sent whenever it changes, and on enable when the host knows it. The GNOME host only learns of a clipboard that changes during the session. |
+| 19 | clip | kind u8, data to the end, as under Clipboard: the host clipboard, sent whenever it changes, and on enable when the host knows it. The GNOME host only learns of a clipboard that changes during the session. |
 | 20 | displays | selected u32, count u8, then per display: id u32, width u16, height u16 (pixels), primary u8 (0 or 1), nameLength u8, name UTF-8. |
 | 21 | cursorPos | x f32, y f32 (0..1 across the selected display, may fall outside while the cursor is elsewhere), visible u8 (0 or 1). |
 | 22 | cursorShape | format u8 (0 RGBA, 1 PNG), hotX u16, hotY u16, width u16, height u16 (1..256), image. The hotspot is in image pixels inside the image. RGBA is width x height x 4 bytes, straight alpha, rows top to bottom. PNG is a whole PNG file. |
@@ -70,6 +70,24 @@ Encoder rules for h264 and hevc, for low latency:
 - No periodic keyframes.
 - A keyframe is sent when a client joins, when the host dropped a frame for that client, when the client sends requestKeyframe, and after selectDisplay.
 - A client drops delta frames until its first keyframe, and sends requestKeyframe on any decode error.
+
+## Clipboard
+
+clipSet and clip carry one piece of content: a kind, then its data.
+
+| Kind | Content | Data |
+| --- | --- | --- |
+| 0 | text | UTF-8, at most 1048576 bytes |
+| 1 | png | a whole PNG file, at most 8388608 bytes |
+| 2 | jpeg | a whole JPEG file, at most 8388608 bytes |
+| 3 | gif | a whole GIF file, at most 8388608 bytes |
+
+- An image must start with its format's signature: 89 50 4E 47 0D 0A 1A 0A for png, FF D8 FF for jpeg, `GIF87a` or `GIF89a` for gif.
+- A sender skips content over these limits, and an image of more than 33177600 pixels (7680 x 4320). It never sends part of it.
+- A sender sends a JPEG or a GIF as it is and converts any other image to PNG.
+- When a clipboard holds both text and an image, the text is sent.
+- A receiver that can only place still images places the first frame of a GIF.
+- A receiver ignores empty data, an image it cannot put on its clipboard, and an image of more than 33177600 pixels.
 
 ## Host rules
 

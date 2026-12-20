@@ -1,5 +1,6 @@
 package dev.mote.server
 
+import dev.mote.protocol.ClipContent
 import dev.mote.protocol.DisplayInfo
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -53,10 +54,10 @@ interface InputSink {
 }
 
 interface HostClipboard {
-    /** The current text first, when there is one, then each change. Collected only while a client wants the clipboard. */
-    val text: Flow<String>
+    /** The current content first, when there is some that may be sent, then each change. Collected only while a client wants the clipboard. */
+    val content: Flow<ClipContent>
 
-    fun write(text: String)
+    fun write(content: ClipContent)
 }
 
 /** [rgba] is width x height x 4 bytes, straight alpha, rows top to bottom. */

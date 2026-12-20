@@ -1,6 +1,5 @@
 package dev.mote.client
 
-import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -44,12 +43,7 @@ class SessionActivity : ComponentActivity() {
         val longSide = maxOf(metrics.widthPixels, metrics.heightPixels)
         session = Session(
             settings = AndroidSettings(this, "toggles"),
-            clipboard = object : LocalClipboard {
-                override fun read(): String? =
-                    clips.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
-
-                override fun write(label: String, text: String) = clips.setPrimaryClip(ClipData.newPlainText(label, text))
-            },
+            clipboard = AndroidClipboard(applicationContext),
             uiContext = Dispatchers.Main.immediate,
             video = { screen.newSink() },
             capabilities = Capabilities(

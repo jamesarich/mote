@@ -41,7 +41,7 @@ To skip the form, the desktop client takes `-- --host <ip> --code <pairing code>
 The button at the top opens the toolbar:
 
 - **Mouse** and **Keyboard input** stop that input from reaching the host.
-- **Clipboard sync** copies text both ways. Text over 4 kB is not sent to the host.
+- **Clipboard sync** copies text and images both ways: text up to 1 MB, images up to 8 MB. A GIF keeps its animation when the app it was copied from put the whole GIF on the clipboard. Copied files are not synced.
 - **On-screen keyboard** (Android, iOS) types text. Shortcuts need a hardware keyboard.
 - **Switch display** appears when the host has more than one.
 

@@ -26,7 +26,7 @@ class DecodeTest {
         assertEquals(ClientMessage.ScrollEvent(1f, -2f), client(Msg.SCROLL, 0x3F, 0x80, 0, 0, 0xC0, 0, 0, 0))
         assertEquals(ClientMessage.KeyEvent(true, 66), client(Msg.KEY, 0x01, 0, 0, 0, 0x42))
         assertEquals(ClientMessage.TextInput("\u00e9\n"), client(Msg.TEXT, 0xC3, 0xA9, 0x0A))
-        assertEquals(ClientMessage.ClipSet("hi"), client(Msg.CLIP_SET, 0x68, 0x69))
+        assertEquals(ClientMessage.ClipSet(ClipContent.text("hi")), client(Msg.CLIP_SET, 0, 0x68, 0x69))
         assertEquals(ClientMessage.ClipEnable(true), client(Msg.CLIP_ENABLE, 1))
         assertEquals(ClientMessage.RequestKeyframe, client(Msg.REQUEST_KEYFRAME))
         assertEquals(ClientMessage.SelectDisplay(0x01020304), client(Msg.SELECT_DISPLAY, 1, 2, 3, 4))
@@ -40,7 +40,7 @@ class DecodeTest {
             HostMessage.Frame(true, 0x0102030405060708L, bytes(0xAA, 0xBB)),
             host(Msg.FRAME, 0x01, 1, 2, 3, 4, 5, 6, 7, 8, 0xAA, 0xBB),
         )
-        assertEquals(HostMessage.Clip("hi"), host(Msg.CLIP, 0x68, 0x69))
+        assertEquals(HostMessage.Clip(ClipContent.text("hi")), host(Msg.CLIP, 0, 0x68, 0x69))
         assertEquals(
             HostMessage.Displays(
                 2,
@@ -63,9 +63,9 @@ class DecodeTest {
 
     @Test
     fun lengthLimitsThePayloadInsideALargerBuffer() {
-        val buffer = bytes(0x68, 0x69, 0x21)
-        assertEquals(ClientMessage.ClipSet("hi"), Decode.client(Msg.CLIP_SET, buffer, 2))
-        assertEquals(HostMessage.Clip("hi"), Decode.host(Msg.CLIP, buffer, 2))
+        val buffer = bytes(0x00, 0x69, 0x21)
+        assertEquals(ClientMessage.ClipSet(ClipContent.text("i")), Decode.client(Msg.CLIP_SET, buffer, 2))
+        assertEquals(HostMessage.Clip(ClipContent.text("i")), Decode.host(Msg.CLIP, buffer, 2))
         assertEquals(HostMessage.Frame(false, 0, bytes(9)), Decode.host(Msg.FRAME, bytes(0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 9, 9), 10))
     }
 
@@ -114,7 +114,7 @@ class DecodeTest {
     @Test
     fun malformedTextAndClipboardAreNull() {
         assertNull(client(Msg.TEXT, 0xC3))
-        assertNull(client(Msg.CLIP_SET, 0xFF))
+        assertNull(client(Msg.CLIP_SET, 0, 0xFF))
         assertNull(Decode.client(Msg.TEXT, ByteArray(MAX_TEXT_BYTES + 1) { 0x61 }))
         assertEquals(
             ClientMessage.TextInput("a".repeat(MAX_TEXT_BYTES)),
@@ -135,7 +135,7 @@ class DecodeTest {
         assertNull(host(Msg.OK, 3, 0))
         assertNull(host(Msg.OK, 0, 2))
         assertNull(host(Msg.DENIED, 0))
-        assertNull(host(Msg.CLIP, 0xC3))
+        assertNull(host(Msg.CLIP, 0, 0xC3))
     }
 
     @Test

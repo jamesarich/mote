@@ -1,8 +1,9 @@
 package dev.mote.host
 
+import dev.mote.protocol.AwtClip
+import dev.mote.protocol.ClipContent
 import dev.mote.server.HostClipboard
 import java.awt.Toolkit
-import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
 import java.awt.datatransfer.Transferable
 import kotlinx.coroutines.Dispatchers
@@ -13,28 +14,28 @@ import kotlinx.coroutines.flow.flowOn
 
 private const val POLL_MILLIS = 500L
 
-/** The system clipboard, polled for text changes. */
+/** The system clipboard, polled for changes. */
 class AwtClipboard : HostClipboard {
     private val system get() = Toolkit.getDefaultToolkit().systemClipboard
 
     @Volatile private var quietUntil = 0L
 
-    override val text: Flow<String> = flow {
-        var last: String? = null
+    override val content: Flow<ClipContent> = flow {
+        var last: Any? = null
         while (true) {
             if (System.nanoTime() >= quietUntil) {
-                val current = read()
-                if (!current.isNullOrEmpty() && current != last) {
+                val current = AwtClip.mark(system)
+                if (current != null && current != last) {
                     last = current
-                    emit(current)
+                    AwtClip.read(system)?.let { emit(it) }
                 }
             }
             delay(POLL_MILLIS)
         }
     }.flowOn(Dispatchers.IO)
 
-    override fun write(text: String) {
-        system.setContents(StringSelection(text), null)
+    override fun write(content: ClipContent) {
+        AwtClip.transferable(content)?.let { system.setContents(it, null) }
     }
 
     /** What the clipboard holds as a whole, or null when it is empty or unreadable. */
@@ -51,12 +52,6 @@ class AwtClipboard : HostClipboard {
     /** Puts [text] on the clipboard without it being reported as a change for the next [quietMillis]. */
     fun writeQuietly(text: String, quietMillis: Long) {
         quietUntil = System.nanoTime() + quietMillis * 1_000_000
-        write(text)
-    }
-
-    private fun read(): String? = try {
-        if (system.isDataFlavorAvailable(DataFlavor.stringFlavor)) system.getData(DataFlavor.stringFlavor) as? String else null
-    } catch (_: Exception) {
-        null
+        system.setContents(StringSelection(text), null)
     }
 }

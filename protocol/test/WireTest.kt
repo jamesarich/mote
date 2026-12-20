@@ -52,7 +52,7 @@ class WireTest {
     @Test
     fun textAndClipboardAreUtf8() {
         assertContentEquals(bytes(0x05, 0, 0, 0, 3, 0xC3, 0xA9, 0x0A), Wire.text("\u00e9\n"))
-        assertContentEquals(bytes(0x06, 0, 0, 0, 2, 0x68, 0x69), Wire.clipSet("hi"))
+        assertContentEquals(bytes(0x06, 0, 0, 0, 3, 0x00, 0x68, 0x69), Wire.clipSet(ClipContent.text("hi")))
     }
 
     @Test
@@ -96,7 +96,11 @@ class WireTest {
 
     @Test
     fun clipIsUtf8() {
-        assertContentEquals(bytes(0x13, 0, 0, 0, 2, 0x68, 0x69), Wire.clip("hi"))
+        assertContentEquals(bytes(0x13, 0, 0, 0, 3, 0x00, 0x68, 0x69), Wire.clip(ClipContent.text("hi")))
+        assertContentEquals(
+            bytes(0x13, 0, 0, 0, 4, 0x02, 0xFF, 0xD8, 0xFF),
+            Wire.clip(ClipContent(ClipKind.JPEG, bytes(0xFF, 0xD8, 0xFF))),
+        )
     }
 
     @Test

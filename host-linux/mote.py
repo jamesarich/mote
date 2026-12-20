@@ -45,6 +45,48 @@ RD = "org.gnome.Mutter.RemoteDesktop"
 SC = "org.gnome.Mutter.ScreenCast"
 DC = "org.gnome.Mutter.DisplayConfig"
 TEXT_MIME = "text/plain;charset=utf-8"
+MAX_CLIP_TEXT = 1 << 20
+MAX_CLIP_IMAGE = 8 << 20
+MAX_CLIP_PIXELS = 7680 * 4320
+CLIP_TEXT, CLIP_PNG, CLIP_JPEG, CLIP_GIF = range(4)
+CLIP_MIMES = {CLIP_PNG: "image/png", CLIP_JPEG: "image/jpeg", CLIP_GIF: "image/gif"}
+CLIP_SIGNATURES = {
+    CLIP_PNG: (b"\x89PNG\r\n\x1a\n",),
+    CLIP_JPEG: (b"\xff\xd8\xff",),
+    CLIP_GIF: (b"GIF87a", b"GIF89a"),
+}
+
+
+def clip_valid(kind, data):
+    """Whether clipboard content keeps to PROTOCOL.md."""
+    if kind == CLIP_TEXT:
+        try:
+            data.decode("utf-8")
+        except UnicodeDecodeError:
+            return False
+        return len(data) <= MAX_CLIP_TEXT
+    return kind in CLIP_SIGNATURES and len(data) <= MAX_CLIP_IMAGE and data.startswith(CLIP_SIGNATURES[kind])
+
+
+def image_pixels(kind, data):
+    """Width times height from an image's header, or 0 when it cannot be found."""
+    try:
+        if kind == CLIP_PNG:
+            width, height = struct.unpack(">II", data[16:24])
+            return width * height
+        if kind == CLIP_GIF:
+            width, height = struct.unpack("<HH", data[6:10])
+            return width * height
+        at = 2
+        while at + 9 <= len(data) and data[at] == 0xFF:
+            marker, size = data[at + 1], struct.unpack(">H", data[at + 2 : at + 4])[0]
+            if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+                height, width = struct.unpack(">HH", data[at + 5 : at + 9])
+                return width * height
+            at += 2 + size
+    except struct.error:
+        pass
+    return 0
 PIN_PATH = os.path.join(GLib.get_user_config_dir(), "mote", "pin")
 
 BUTTONS = {0: 0x110, 1: 0x111, 2: 0x112}  # BTN_LEFT, BTN_RIGHT, BTN_MIDDLE
@@ -480,9 +522,12 @@ class Desktop:
             x, y = min(max(x, 0.0), 1.0), min(max(y, 0.0), 1.0)
             self.notify("NotifyPointerMotionAbsolute", "(sdd)", stream, x * (width - 1), y * (height - 1))
 
-    def set_clipboard(self, data):
+    def set_clipboard(self, kind, data):
+        if kind != CLIP_TEXT and not 0 < image_pixels(kind, data) <= MAX_CLIP_PIXELS:
+            return
         self.clip_out = data
-        mimes = GLib.Variant("as", [TEXT_MIME, "text/plain", "UTF8_STRING"])
+        offered = [TEXT_MIME, "text/plain", "UTF8_STRING"] if kind == CLIP_TEXT else [CLIP_MIMES[kind]]
+        mimes = GLib.Variant("as", offered)
         self.notify("SetSelection", "(a{sv})", {"mime-types": mimes})
 
     def _fd_call(self, method, args):
@@ -498,27 +543,31 @@ class Desktop:
     # Mutter marks the selections this session set, so a clipboard a client handed over is not read back.
     def _owner_changed(self, _bus, _sender, _path, _iface, _signal, params):
         options = params.unpack()[0]
-        if options.get("session-is-owner") or TEXT_MIME not in options.get("mime-types", []):
+        if options.get("session-is-owner"):
             return
-        threading.Thread(target=self._read_selection, daemon=True).start()
+        offered = options.get("mime-types", [])
+        # Text wins over an image; a GIF or JPEG goes as it is.
+        choices = [(CLIP_TEXT, TEXT_MIME), (CLIP_GIF, "image/gif"), (CLIP_JPEG, "image/jpeg"), (CLIP_PNG, "image/png")]
+        choice = next(((kind, mime) for kind, mime in choices if mime in offered), None)
+        if choice is not None:
+            threading.Thread(target=self._read_selection, args=choice, daemon=True).start()
 
-    def _read_selection(self):
+    def _read_selection(self, kind, mime):
+        limit = MAX_CLIP_TEXT if kind == CLIP_TEXT else MAX_CLIP_IMAGE
         try:
-            fd = self._fd_call("SelectionRead", GLib.Variant("(s)", (TEXT_MIME,)))
+            fd = self._fd_call("SelectionRead", GLib.Variant("(s)", (mime,)))
             if fd is None:
                 return
             with os.fdopen(fd, "rb") as f:
-                data = f.read(MAX_PAYLOAD + 1)
+                data = f.read(limit + 1)
         except (GLib.Error, OSError) as e:
             log(f"clipboard read failed: {e}")
             return
-        if not 0 < len(data) <= MAX_PAYLOAD:
+        if not data or not clip_valid(kind, data):
             return
-        try:
-            data.decode("utf-8")
-        except UnicodeDecodeError:
+        if kind != CLIP_TEXT and not 0 < image_pixels(kind, data) <= MAX_CLIP_PIXELS:
             return
-        self.on_clip(data)
+        self.on_clip(bytes([kind]) + data)
 
     def _transfer(self, _bus, _sender, _path, _iface, _signal, params):
         _mime, serial = params.unpack()
@@ -557,20 +606,22 @@ class Client:
 
     def read(self):
         kind, length = struct.unpack(">BI", self._exactly(5))
-        if length > MAX_PAYLOAD:
+        # The deadline is set until the PIN is accepted; only then may a clipboard image come.
+        limit = 1 + MAX_CLIP_IMAGE if kind == CLIP_SET and self.deadline is None else MAX_PAYLOAD
+        if length > limit:
             raise EOFError
         return kind, self._exactly(length)
 
     def _exactly(self, count):
-        data = b""
+        data = bytearray()
         while len(data) < count:
             if self.deadline is not None:
                 self.sock.settimeout(max(self.deadline - time.monotonic(), 0.001))
-            chunk = self.sock.recv(count - len(data))
+            chunk = self.sock.recv(min(count - len(data), 1 << 16))
             if not chunk:
                 raise EOFError
             data += chunk
-        return data
+        return bytes(data)
 
     def send(self, message):
         with self.cond:
@@ -941,9 +992,10 @@ class Server:
                 self.desktop.notify("NotifyKeyboardKeysym", "(ub)", keysym, True)
                 self.desktop.notify("NotifyKeyboardKeysym", "(ub)", keysym, False)
         elif kind == CLIP_SET:
-            text_of(b)
-            if c.clipboard and b:
-                self.desktop.set_clipboard(b)
+            if not b or not clip_valid(b[0], b[1:]):
+                raise Malformed
+            if c.clipboard and len(b) > 1:
+                self.desktop.set_clipboard(b[0], b[1:])
         elif kind == CLIP_ENABLE:
             if len(b) != 1 or b[0] > 1:
                 raise Malformed

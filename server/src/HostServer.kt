@@ -5,7 +5,9 @@ import dev.mote.protocol.Codec
 import dev.mote.protocol.CursorFormat
 import dev.mote.protocol.Decode
 import dev.mote.protocol.HEADER_BYTES
+import dev.mote.protocol.ClipContent
 import dev.mote.protocol.MAX_CLIENT_PAYLOAD
+import dev.mote.protocol.maxClientPayload
 import dev.mote.protocol.MAX_CODECS
 import dev.mote.protocol.MAX_DISPLAYS
 import dev.mote.protocol.MAX_PIN_BYTES
@@ -128,9 +130,9 @@ class HostServer(
     private val clients = CopyOnWriteArrayList<Client>()
     private var clipJob: Job? = null
 
-    @Volatile private var lastClip: String? = null
+    @Volatile private var lastClip: ClipContent? = null
 
-    @Volatile private var lastGiven: String? = null
+    @Volatile private var lastGiven: ClipContent? = null
 
     /** Listens on [host]:[port] until canceled; [onBound] gets the port actually bound. */
     suspend fun run(host: String, port: Int, onBound: (Int) -> Unit = {}) {
@@ -325,19 +327,21 @@ class HostServer(
 
     private suspend fun read(scope: CoroutineScope, client: Client) {
         val header = ByteArray(HEADER_BYTES)
-        var buffer = ByteArray(1 shl 12)
+        val small = ByteArray(MAX_CLIENT_PAYLOAD)
         while (true) {
+            var buffer = small
             val length = withContext(Dispatchers.IO) {
                 client.connection.readFully(header)
                 val length = Wire.payloadLength(header)
-                if (length in 0..MAX_CLIENT_PAYLOAD) {
-                    if (buffer.size < length) buffer = ByteArray(length)
+                if (length in 0..maxClientPayload(header[0].toInt() and 0xFF)) {
+                    // Only a clipboard image is larger, and it is not kept.
+                    if (length > small.size) buffer = ByteArray(length)
                     client.connection.readFully(buffer, length)
                 }
                 length
             }
-            if (length < 0 || length > MAX_CLIENT_PAYLOAD) return
             val type = header[0].toInt() and 0xFF
+            if (length < 0 || length > maxClientPayload(type)) return
             val message = Decode.client(type, buffer, length) ?: return
             if (!handle(scope, client, message)) return
         }
@@ -351,7 +355,7 @@ class HostServer(
             is ClientMessage.ScrollEvent -> scroll(client, message)
             is ClientMessage.KeyEvent -> key(client, message)
             is ClientMessage.TextInput -> withContext(Dispatchers.IO) { input.text(message.text) }
-            is ClientMessage.ClipSet -> withContext(Dispatchers.IO) { clipSet(client, message.text) }
+            is ClientMessage.ClipSet -> withContext(Dispatchers.IO) { clipSet(client, message.content) }
             is ClientMessage.ClipEnable -> clipEnable(scope, client, message.on)
             ClientMessage.RequestKeyframe -> requestKeyframe(client)
             is ClientMessage.SelectDisplay -> selectDisplay(scope, client, message.id)
@@ -398,13 +402,13 @@ class HostServer(
         client.heldKeys.clear()
     }
 
-    private fun clipSet(client: Client, text: String) {
+    private fun clipSet(client: Client, content: ClipContent) {
         val target = clipboard ?: return
-        if (!client.clipboard || text.isEmpty()) return
-        lastGiven = text
-        lastClip = text
-        target.write(text)
-        val message = Wire.clip(text)
+        if (!client.clipboard || content.data.isEmpty()) return
+        lastGiven = content
+        lastClip = content
+        target.write(content)
+        val message = Wire.clip(content)
         clients.forEach { if (it !== client && it.clipboard) it.outbox.control(message) }
     }
 
@@ -420,7 +424,7 @@ class HostServer(
         val source = clipboard ?: return
         val wanted = clients.any { it.clipboard }
         if (wanted && clipJob == null) {
-            clipJob = scope.launch { source.text.collect { onClipboardChanged(it) } }
+            clipJob = scope.launch { source.content.collect { onClipboardChanged(it) } }
         } else if (!wanted && clipJob != null) {
             clipJob?.cancel()
             clipJob = null
@@ -429,13 +433,14 @@ class HostServer(
         }
     }
 
-    private fun onClipboardChanged(text: String) {
-        lastClip = text
-        if (text == lastGiven) {
+    private fun onClipboardChanged(content: ClipContent) {
+        if (!content.isValid || content.data.isEmpty()) return
+        lastClip = content
+        if (content == lastGiven) {
             lastGiven = null
             return
         }
-        val message = Wire.clip(text)
+        val message = Wire.clip(content)
         clients.forEach { if (it.clipboard) it.outbox.control(message) }
     }
 

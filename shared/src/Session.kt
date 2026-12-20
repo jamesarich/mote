@@ -4,12 +4,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.mote.protocol.HostMessage
-import dev.mote.protocol.MAX_TEXT_BYTES
+import dev.mote.protocol.ClipContent
 import kotlin.concurrent.Volatile
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,10 +28,11 @@ sealed interface Phase {
 
 /** The clipboard of the device the client runs on. */
 interface LocalClipboard {
-    /** The text on it, or null when there is none or it cannot be read now. */
-    fun read(): String?
+    /** What is on it as content, or null when there is nothing to send or it cannot be read now. Text wins over an image. May block. */
+    fun read(): ClipContent?
 
-    fun write(label: String, text: String)
+    /** Places [content]; an image the device cannot place is ignored. May block. */
+    fun write(label: String, content: ClipContent)
 }
 
 /**
@@ -71,7 +74,8 @@ class Session(
 
     // The address and pairing code a host refused. A try counts toward the host's lockout, so the same pair is not sent again.
     private var refused: Pair<String, String>? = null
-    private var lastClip: String? = null
+    private var lastClip: ClipContent? = null
+    private var reading: Job? = null
     private var focused = false
 
     init {
@@ -108,10 +112,10 @@ class Session(
         link = mine
         collecting = scope.launch {
             launch {
-                mine.clips.collect { text ->
-                    if (toggles.clipboard) {
-                        lastClip = text
-                        clipboard.write(host.name, text)
+                mine.clips.collect { content ->
+                    if (toggles.clipboard && content.data.isNotEmpty()) {
+                        lastClip = content
+                        withContext(Dispatchers.Default) { clipboard.write(host.name, content) }
                     }
                 }
             }
@@ -123,7 +127,7 @@ class Session(
                     LinkState.Connecting -> {}
                     is LinkState.Open -> {
                         // The host's clipboard wins at connect; only later local copies go across.
-                        if (focused) lastClip = clipboard.read()
+                        if (focused) lastClip = withContext(Dispatchers.Default) { clipboard.read() }
                         phase = Phase.Connected
                         onPaired(host.id, state.fingerprint)
                         mine.clipboardEnable(toggles.clipboard)
@@ -181,10 +185,13 @@ class Session(
     fun pushClipboard() {
         val active = link ?: return
         if (phase != Phase.Connected || !toggles.clipboard || !focused) return
-        val text = clipboard.read() ?: return
-        if (text.isEmpty() || text == lastClip || text.encodeToByteArray().size > MAX_TEXT_BYTES) return
-        lastClip = text
-        active.clipboard(text)
+        reading?.cancel()
+        reading = scope.launch {
+            val content = withContext(Dispatchers.Default) { clipboard.read() } ?: return@launch
+            if (content.data.isEmpty() || !content.isValid || content == lastClip || link !== active) return@launch
+            lastClip = content
+            active.clipboard(content)
+        }
     }
 
     fun focusChanged(hasFocus: Boolean) {

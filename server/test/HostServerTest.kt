@@ -1,5 +1,7 @@
 package dev.mote.server
 
+import dev.mote.protocol.ClipContent
+import dev.mote.protocol.ClipKind
 import dev.mote.protocol.Codec
 import dev.mote.protocol.CursorFormat
 import dev.mote.protocol.DisplayInfo
@@ -266,10 +268,31 @@ class HostServerTest {
             client.readUntil(Msg.OK)
             client.send(Wire.clipEnable(true))
             awaitUntil { clipboard.changes.subscriptionCount.value == 1 }
-            client.send(Wire.clipSet("from client"))
-            awaitUntil { clipboard.written.contains("from client") }
-            clipboard.changes.emit("from host")
-            assertEquals(HostMessage.Clip("from host"), client.readUntil(Msg.CLIP))
+            client.send(Wire.clipSet(ClipContent.text("from client")))
+            awaitUntil { clipboard.written.contains(ClipContent.text("from client")) }
+            clipboard.changes.emit(ClipContent.text("from host"))
+            assertEquals(HostMessage.Clip(ClipContent.text("from host")), client.readUntil(Msg.CLIP))
+            client.close()
+        }
+    }
+
+    // PROTOCOL.md: a clipSet payload may be up to 8388609 bytes though every other message stops at 65536,
+    // and an image goes both ways as the kind it was sent as.
+    @Test
+    fun aClipboardImageLargerThanOtherMessagesGoesBothWays() = realTest {
+        val clipboard = FakeClipboard()
+        withServer(clipboard = clipboard) { port ->
+            val client = TestClient.join(port)
+            assertNotNull(client.readUntil(Msg.OK))
+            client.send(Wire.clipEnable(true))
+            awaitUntil { clipboard.changes.subscriptionCount.value == 1 }
+            val signature = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+            val image = ClipContent(ClipKind.PNG, signature.copyOf(MAX_CLIENT_PAYLOAD * 2))
+            client.send(Wire.clipSet(image))
+            awaitUntil { clipboard.written.contains(image) }
+            val fromHost = ClipContent(ClipKind.JPEG, byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 1))
+            clipboard.changes.emit(fromHost)
+            assertEquals(HostMessage.Clip(fromHost), client.readUntil(Msg.CLIP))
             client.close()
         }
     }
@@ -280,7 +303,7 @@ class HostServerTest {
         withServer(clipboard = clipboard) { port ->
             val client = TestClient.join(port)
             client.readUntil(Msg.OK)
-            client.send(Wire.clipSet("ignored"))
+            client.send(Wire.clipSet(ClipContent.text("ignored")))
             client.send(Wire.clipEnable(true))
             awaitUntil { clipboard.changes.subscriptionCount.value == 1 }
             assertTrue(clipboard.written.isEmpty())

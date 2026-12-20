@@ -8,7 +8,7 @@ public object Decode {
         Msg.SCROLL -> scroll(payload, length)
         Msg.KEY -> key(payload, length)
         Msg.TEXT -> text(payload, length)?.let { ClientMessage.TextInput(it) }
-        Msg.CLIP_SET -> text(payload, length)?.let { ClientMessage.ClipSet(it) }
+        Msg.CLIP_SET -> clipContent(payload, length)?.let { ClientMessage.ClipSet(it) }
         Msg.CLIP_ENABLE -> flag(payload, length, 0, 1)?.let { ClientMessage.ClipEnable(it) }
         Msg.REQUEST_KEYFRAME -> if (length == 0) ClientMessage.RequestKeyframe else null
         Msg.SELECT_DISPLAY -> if (length == 4) ClientMessage.SelectDisplay(getInt(payload, 0)) else null
@@ -19,11 +19,17 @@ public object Decode {
         Msg.OK -> ok(payload, length)
         Msg.DENIED -> if (length == 0) HostMessage.Denied else null
         Msg.FRAME -> frame(payload, length)
-        Msg.CLIP -> utf8(payload, 0, length)?.let { HostMessage.Clip(it) }
+        Msg.CLIP -> clipContent(payload, length)?.let { HostMessage.Clip(it) }
         Msg.DISPLAYS -> displays(payload, length)
         Msg.CURSOR_POS -> cursorPos(payload, length)
         Msg.CURSOR_SHAPE -> cursorShape(payload, length)
         else -> null
+    }
+
+    private fun clipContent(payload: ByteArray, length: Int): ClipContent? {
+        if (length < 1) return null
+        val content = ClipContent(payload[0].toInt() and 0xFF, payload.copyOfRange(1, length))
+        return if (content.isValid) content else null
     }
 
     private fun utf8(payload: ByteArray, from: Int, to: Int): String? =
