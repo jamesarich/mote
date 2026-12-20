@@ -50,6 +50,9 @@ import platform.posix.memcpy
 private class ConnectionError(what: String) : Exception(what)
 
 private class NetworkTransport(private val connection: nw_connection_t, override val certificate: ByteArray) : Transport {
+    // The minimum the connection was opened with; the cipher is not read back.
+    override val security: String = "TLSv1.3"
+
     override suspend fun readFully(into: ByteArray, length: Int) {
         if (length == 0) return
         suspendCancellableCoroutine { waiting ->

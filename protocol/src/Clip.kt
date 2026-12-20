@@ -38,7 +38,7 @@ public class ClipContent(public val kind: Int, public val data: ByteArray) {
 
     private fun wellFormed(): Boolean =
         try {
-            data.decodeToString(throwOnInvalidSequence = true)
+            val _ = data.decodeToString(throwOnInvalidSequence = true)
             true
         } catch (_: CharacterCodingException) {
             false

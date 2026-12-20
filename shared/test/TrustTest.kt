@@ -58,6 +58,17 @@ class TrustTest {
         hosts.paired("id", "bb")
         assertEquals("aa", hosts.load().single().fingerprint)
     }
+
+    // Stats show rates per second whatever the time between two readings was.
+    @Test
+    fun ratesAreOverTheTimeBetweenReadings() {
+        val before = Counters(frames = 10, keyframes = 1, bytes = 1_000)
+        assertEquals(Rates(30, 2000), rates(before, Counters(40, 1, 251_000), 1000))
+        assertEquals(Rates(15, 1000), rates(before, Counters(40, 1, 251_000), 2000))
+        assertEquals(Rates(0, 0), rates(before, before, 0))
+        assertEquals("2.4", megabits(2449))
+        assertEquals("0.0", megabits(99))
+    }
 }
 
 private class MemorySettings : Settings {

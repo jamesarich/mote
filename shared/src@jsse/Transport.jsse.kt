@@ -29,6 +29,8 @@ private class JsseTransport(private val socket: Socket, tls: SSLSocket) : Transp
 
     override val certificate: ByteArray = tls.session.peerCertificates.first().encoded
 
+    override val security: String = "${tls.session.protocol} ${tls.session.cipherSuite}"
+
     override suspend fun readFully(into: ByteArray, length: Int) = withContext(Dispatchers.IO) { input.readFully(into, 0, length) }
 
     override suspend fun write(messages: List<ByteArray>) = withContext(Dispatchers.IO) {

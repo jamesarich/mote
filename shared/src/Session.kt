@@ -60,6 +60,8 @@ class Session(
         private set
     var clipboardSync by mutableStateOf(settings.getBoolean(CLIPBOARD, true))
         private set
+    var stats by mutableStateOf(settings.getBoolean(STATS, false))
+        private set
     @Volatile var link: Link? = null
         private set
 
@@ -170,6 +172,11 @@ class Session(
         settings.putBoolean(KEYS, on)
     }
 
+    fun showStats(on: Boolean) {
+        stats = on
+        settings.putBoolean(STATS, on)
+    }
+
     fun syncClipboard(on: Boolean) {
         clipboardSync = on
         toggles.clipboard = on
@@ -217,5 +224,6 @@ class Session(
         const val MOUSE = "mouse"
         const val KEYS = "keys"
         const val CLIPBOARD = "clipboard"
+        const val STATS = "stats"
     }
 }

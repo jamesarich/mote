@@ -35,6 +35,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TooltipAnchorPosition
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import dev.mote.protocol.DisplayInfo
+import kotlin.time.TimeSource
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -74,6 +80,7 @@ fun SessionOverlay(
                 mouse = session.mouse,
                 keys = session.keys,
                 clipboard = session.clipboardSync,
+                stats = session.stats,
                 displays = displays,
                 onDisplay = {
                     session.selectDisplay(it)
@@ -91,9 +98,21 @@ fun SessionOverlay(
                     session.syncClipboard(it)
                     onUsed()
                 },
+                onStats = {
+                    session.showStats(it)
+                    onUsed()
+                },
                 onKeyboard = onKeyboard,
                 modifier = Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.safeDrawing).padding(top = 8.dp),
             )
+            if (session.stats) {
+                StatsPanel(
+                    host = host,
+                    session = session,
+                    display = displays?.let { all -> all.displays.firstOrNull { it.id == all.selected } },
+                    modifier = Modifier.align(Alignment.TopStart).windowInsetsPadding(WindowInsets.safeDrawing).padding(8.dp),
+                )
+            }
         } else {
             // Dims the last frame and takes every touch while there is no host to send it to.
             Box(
@@ -167,11 +186,13 @@ private fun SessionControls(
     mouse: Boolean,
     keys: Boolean,
     clipboard: Boolean,
+    stats: Boolean,
     displays: HostMessage.Displays?,
     onDisplay: (Int) -> Unit,
     onMouse: (Boolean) -> Unit,
     onKeys: (Boolean) -> Unit,
     onClipboard: (Boolean) -> Unit,
+    onStats: (Boolean) -> Unit,
     onKeyboard: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
@@ -184,6 +205,7 @@ private fun SessionControls(
             ControlToggle(stringResource(Res.string.toggle_mouse), MoteIcons.Mouse, mouse, onMouse)
             ControlToggle(stringResource(Res.string.toggle_keys), MoteIcons.Keys, keys, onKeys)
             ControlToggle(stringResource(Res.string.toggle_clipboard), MoteIcons.Clipboard, clipboard, onClipboard)
+            ControlToggle(stringResource(Res.string.toggle_stats), MoteIcons.Stats, stats, onStats)
             if (displays != null && displays.displays.size > 1) DisplayPicker(displays, onDisplay)
             // Only where there is an on-screen keyboard to raise.
             if (onKeyboard != null) {
@@ -199,6 +221,46 @@ private fun SessionControls(
             IconButton(onClick = { open = !open }) {
                 Icon(if (open) MoteIcons.ExpandLess else MoteIcons.ExpandMore, contentDescription = label)
             }
+        }
+    }
+}
+
+/** What the connection is doing, refreshed every second. It takes no touches, so the picture under it still does. */
+@Composable
+private fun StatsPanel(host: Host, session: Session, display: DisplayInfo?, modifier: Modifier = Modifier) {
+    val link = session.link ?: return
+    val state by link.state.collectAsStateWithLifecycle()
+    val open = state as? LinkState.Open ?: return
+    var now by remember(link) { mutableStateOf(link.counters()) }
+    var rate by remember(link) { mutableStateOf(Rates(0, 0)) }
+    LaunchedEffect(link) {
+        var mark = TimeSource.Monotonic.markNow()
+        while (true) {
+            delay(1000)
+            val next = link.counters()
+            rate = rates(now, next, mark.elapsedNow().inWholeMilliseconds)
+            now = next
+            mark = TimeSource.Monotonic.markNow()
+        }
+    }
+    val lines = listOf(
+        if (display == null) {
+            stringResource(Res.string.stats_codec, codecName(open.codec))
+        } else {
+            stringResource(Res.string.stats_video, codecName(open.codec), display.width, display.height)
+        },
+        stringResource(Res.string.stats_rate, rate.framesPerSecond, megabits(rate.kilobitsPerSecond)),
+        stringResource(Res.string.stats_keyframes, now.keyframes.toInt()),
+        open.security,
+        stringResource(Res.string.stats_host, host.address, open.fingerprint.take(8)),
+    )
+    Column(
+        modifier
+            .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.7f), MaterialTheme.shapes.small)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+    ) {
+        for (line in lines) {
+            Text(line, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace, color = Color.White)
         }
     }
 }

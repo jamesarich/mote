@@ -22,14 +22,14 @@ private const val PNG = "public.png"
 private const val JPEG = "public.jpeg"
 private const val GIF = "com.compuserve.gif"
 
-private fun NSData.bytes(): ByteArray {
+private fun NSData.toByteArray(): ByteArray {
     val size = length.toInt()
     val out = ByteArray(size)
     if (size > 0) out.usePinned { memcpy(it.addressOf(0), bytes, length) }
     return out
 }
 
-private fun ByteArray.data(): NSData = usePinned { NSData.create(bytes = it.addressOf(0), length = size.toULong()) }
+private fun ByteArray.toData(): NSData = usePinned { NSData.create(bytes = it.addressOf(0), length = size.toULong()) }
 
 private fun pixels(image: UIImage): Long =
     image.size.useContents { (width * image.scale).toLong() * (height * image.scale).toLong() }
@@ -44,11 +44,11 @@ object IosClipboard : LocalClipboard {
             val file = board.dataForPasteboardType(type) ?: continue
             if (file.length.toInt() > MAX_CLIP_IMAGE_BYTES) return null
             val image = UIImage.imageWithData(file) ?: continue
-            return if (pixels(image) in 1..MAX_CLIP_PIXELS) ClipContent.image(file.bytes()) else null
+            return if (pixels(image) in 1..MAX_CLIP_PIXELS) ClipContent.image(file.toByteArray()) else null
         }
         val image = board.image ?: return null
         if (pixels(image) !in 1..MAX_CLIP_PIXELS) return null
-        return UIImagePNGRepresentation(image)?.let { ClipContent(ClipKind.PNG, it.bytes()) }
+        return UIImagePNGRepresentation(image)?.let { ClipContent(ClipKind.PNG, it.toByteArray()) }
     }
 
     override fun write(label: String, content: ClipContent) {
@@ -57,7 +57,7 @@ object IosClipboard : LocalClipboard {
             board.string = text
             return
         }
-        val file = content.data.data()
+        val file = content.data.toData()
         val image = UIImage.imageWithData(file) ?: return
         if (pixels(image) !in 1..MAX_CLIP_PIXELS) return
         val type = when (content.kind) {

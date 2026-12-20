@@ -10,6 +10,9 @@ internal interface Transport {
     /** The host's certificate in DER. */
     val certificate: ByteArray
 
+    /** The negotiated protocol and cipher, for display. */
+    val security: String
+
     suspend fun readFully(into: ByteArray, length: Int)
 
     /** Writes [messages] in order and flushes. */

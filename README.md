@@ -44,6 +44,7 @@ The button at the top opens the toolbar:
 - **Clipboard sync** copies text and images both ways: text up to 1 MB, images up to 8 MB. A GIF keeps its animation when the app it was copied from put the whole GIF on the clipboard. Copied files are not synced.
 - **On-screen keyboard** (Android, iOS) types text. Shortcuts need a hardware keyboard.
 - **Switch display** appears when the host has more than one.
+- **Stats** shows the codec, the display size, frames and megabits per second, keyframes, the TLS version and cipher, and the host's address and key.
 
 A panel that loses its host says why and offers Reconnect. After a refused pairing code it waits for you to correct the code in the host list.
 

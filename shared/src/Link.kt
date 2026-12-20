@@ -68,7 +68,7 @@ sealed interface LinkState {
     data object Connecting : LinkState
 
     /** [fingerprint] is the host's certificate fingerprint in hex, to keep for the next connection. */
-    data class Open(val codec: Int, val cursorChannel: Boolean, val fingerprint: String) : LinkState
+    data class Open(val codec: Int, val cursorChannel: Boolean, val fingerprint: String, val security: String) : LinkState
 
     data class Closed(val why: Failure) : LinkState
 }
@@ -89,6 +89,15 @@ class Link(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val outbox = Channel<ByteArray>(Channel.UNLIMITED)
     private val clipChannel = Channel<ClipContent>(Channel.CONFLATED)
+
+    @Volatile private var frames = 0L
+
+    @Volatile private var keyframes = 0L
+
+    @Volatile private var bytes = 0L
+
+    /** The video received so far. */
+    fun counters() = Counters(frames, keyframes, bytes)
     private val mutableState = MutableStateFlow<LinkState>(LinkState.Connecting)
     private val mutableDisplays = MutableStateFlow<HostMessage.Displays?>(null)
     private val mutableCursorShape = MutableStateFlow<HostMessage.CursorShape?>(null)
@@ -107,6 +116,7 @@ class Link(
 
     @Volatile private var transport: Transport? = null
     private var offered = ""
+    private var security = ""
 
     // What is down on the host, so it can be let go when a toggle or focus change would swallow the up. UI thread only.
     private val heldKeys = HashSet<Int>()
@@ -127,6 +137,7 @@ class Link(
                     Trust.HostChanged -> reason = Failure.HostChanged
                     Trust.Pair, Trust.Known -> coroutineScope {
                         offered = hex(Pairing.fingerprint(opened.certificate))
+                        security = opened.security
                         val writer = launch { write(opened) }
                         send(
                             Wire.hello(
@@ -169,6 +180,9 @@ class Link(
                 for (i in 1..8) pts = (pts shl 8) or (buffer[i].toLong() and 0xFF)
                 try {
                     video.frame(flags and FrameFlags.KEYFRAME != 0, pts, buffer, FRAME_HEADER_BYTES, length - FRAME_HEADER_BYTES)
+                    frames++
+                    if (flags and FrameFlags.KEYFRAME != 0) keyframes++
+                    bytes += length
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -183,7 +197,7 @@ class Link(
                 if (message.cursorChannel && !capabilities.wantCursor) return Failure.BadData
                 accepted = true
                 video.open(message.codec)
-                mutableState.value = LinkState.Open(message.codec, message.cursorChannel, offered)
+                mutableState.value = LinkState.Open(message.codec, message.cursorChannel, offered, security)
                 continue
             }
             if (!accepted) return Failure.BadData
