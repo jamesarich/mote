@@ -1,5 +1,6 @@
 <p align="center"><img src="brand/mote.svg" width="96" alt="Mote"></p>
 <p align="center">
+  <a href="https://github.com/jamesarich/mote/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/jamesarich/mote/ci.yml?branch=main&label=build&labelColor=101826" alt="Build status"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-FFB347?labelColor=101826" alt="License: GPL-3.0"></a>
   <img src="https://img.shields.io/badge/hosts-macOS%20%7C%20Linux%20%7C%20Windows-E8ECF4?labelColor=101826" alt="Hosts: macOS, Linux, Windows">
   <img src="https://img.shields.io/badge/clients-Android%20XR%20%7C%20desktop%20%7C%20iOS-E8ECF4?labelColor=101826" alt="Clients: Android XR, desktop, iOS">
@@ -85,7 +86,7 @@ A panel that loses its host says why and offers Reconnect. After a refused pairi
 | `docs/`, `zensical.toml` | the docs site: links to the pages above, and its theme |
 | `notes/` | build rules and parked plans |
 
-Built with the [Kotlin Toolchain](https://kotlin-toolchain.org): `./kotlin build`, `./kotlin test`.
+Built with the [Kotlin Toolchain](https://kotlin-toolchain.org): `./kotlin build`, `./kotlin test`. CI builds every target, runs the tests and fails on any build warning.
 
 Preview the docs site with `uvx --with-requirements .github/docs-requirements.txt zensical serve`.
 

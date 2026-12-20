@@ -1,0 +1,85 @@
+name: CI
+
+# Builds every target and runs the tests. A build that prints a warning fails.
+on:
+  push:
+    branches: [main]
+    paths-ignore: &docs
+      - "**/*.md"
+      - "brand/**"
+      - "docs/**"
+      - "zensical.toml"
+      - ".github/docs-requirements.txt"
+      - ".github/workflows/docs.yml"
+  pull_request:
+    paths-ignore: *docs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  kotlin:
+    name: JVM, Android and tests
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/JetBrains/Kotlin
+            ~/.m2/repository
+          key: toolchain-${{ runner.os }}-${{ hashFiles('kotlin', 'libs.versions.toml', 'common.module-template.yaml') }}
+          restore-keys: toolchain-${{ runner.os }}-
+      - name: Build
+        run: ./kotlin build -p jvm -p android 2>&1 | tee build.log
+        shell: bash -eo pipefail {0}
+      - name: Test
+        run: ./kotlin test 2>&1 | tee test.log
+        shell: bash -eo pipefail {0}
+      - name: No warnings
+        run: "! grep -n 'WARNING:' build.log test.log"
+      - name: GNOME host
+        run: |
+          python3 -m py_compile host-linux/mote.py
+          sh -n host-linux/install.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mote-android-debug
+          path: build/tasks/_androidApp_buildAndroidDebug/gradle-project-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  apple:
+    name: iOS and Mac host
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/Library/Caches/JetBrains/Kotlin
+            ~/.konan
+            ~/.m2/repository
+          key: toolchain-${{ runner.os }}-${{ hashFiles('kotlin', 'libs.versions.toml', 'common.module-template.yaml') }}
+          restore-keys: toolchain-${{ runner.os }}-
+      - name: Build the iOS app
+        run: ./kotlin build -m iosApp -p iosSimulatorArm64 2>&1 | tee build.log
+        shell: bash -eo pipefail {0}
+      - name: No warnings
+        run: "! grep -n 'WARNING:' build.log"
+      - name: Build the Mac host
+        run: host-mac/build.sh 2>&1 | tee host.log
+        shell: bash -eo pipefail {0}
+      - name: No Mac host warnings
+        run: "! grep -n 'warning:' host.log"
