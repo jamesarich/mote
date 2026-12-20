@@ -54,10 +54,14 @@ data class Found(val name: String, val address: String) {
             val bare = host.removeSuffix(".")
             // A bare IPv6 address cannot carry a port in the saved form.
             val text = if (':' in bare) bare else "$bare:$port"
-            return Host.normalize(text)?.let { Found(name.ifBlank { it }, it) }
+            return Host.normalize(text)?.let { Found(name.take(MAX_NAME).ifBlank { it }, it) }
         }
     }
 }
+
+/** How many hosts a client lists from the network; anything on it can announce more. */
+const val MAX_FOUND = 32
+private const val MAX_NAME = 64
 
 /** The [found] hosts that are not saved yet, one per address. */
 fun unsaved(found: List<Found>, hosts: List<Host>): List<Found> {
@@ -114,10 +118,10 @@ class Hosts(private val settings: Settings) {
         return (if (known == null) made else made.copy(id = known.id)).also { put(it) }
     }
 
-    /** Keeps the [fingerprint] of the host with [id] after a pairing. */
+    /** Keeps the [fingerprint] of the host with [id] after a pairing. One that is kept already stays. */
     fun paired(id: String, fingerprint: String) {
         val host = find(id) ?: return
-        if (host.fingerprint != fingerprint) save(load().map { if (it.id == id) it.copy(fingerprint = fingerprint) else it })
+        if (host.fingerprint.isEmpty()) save(load().map { if (it.id == id) it.copy(fingerprint = fingerprint) else it })
     }
 
     fun remove(id: String) = save(load().filter { it.id != id })

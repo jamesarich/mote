@@ -15,6 +15,8 @@ Build with `./kotlin` (Kotlin Toolchain), never Gradle.
 - A new module goes in `project.yaml`.
 - `iosApp/module.xcodeproj` is generated once; delete it to regenerate.
 - Common code in `shared` uses `Dispatchers.Default`. `Dispatchers.IO` is not visible to it on iOS.
+- TLS is the platform's: JSSE on JVM and Android, Network.framework on iOS and the Mac host, `ssl` in the GNOME host. Ktor's TLS has no TLS 1.3, no JVM server and no Native support.
+- A blocking socket call in a coroutine ends only when its socket is closed, so each has a child coroutine that closes the socket on cancellation.
 
 ## Compose
 

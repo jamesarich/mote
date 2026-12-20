@@ -737,11 +737,24 @@ class Server:
 
     def serve(self, c):
         joined = False
+        raw = c.sock
+
+        def give_up():
+            try:
+                raw.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+        # A timeout on the socket bounds each read, not the handshake and hello together.
+        limit = threading.Timer(5, give_up)
+        limit.daemon = True
+        limit.start()
         try:
             c.deadline = time.monotonic() + 5
             c.sock.settimeout(5)
             c.sock = self.tls.wrap_socket(c.sock, server_side=True)
             kind, body = c.read()
+            limit.cancel()
             if kind != HELLO:
                 return
             c.max_width, c.max_height, codecs, pin = parse_hello(body)
@@ -767,6 +780,7 @@ class Server:
         except (OSError, EOFError, struct.error, Malformed):
             pass  # ssl.SSLError is an OSError
         finally:
+            limit.cancel()
             c.close()
             if joined:
                 self.leave(c)

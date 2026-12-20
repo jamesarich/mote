@@ -41,7 +41,7 @@ fun discoverHosts(): Flow<List<Found>> = callbackFlow {
                 val address = event.info.inet4Addresses.firstOrNull()?.hostAddress ?: return
                 val found = Found.of(event.name, address, event.info.port) ?: return
                 trySend(synchronized(seen) {
-                    seen[event.name] = found
+                    if (seen.size < MAX_FOUND || event.name in seen) seen[event.name] = found
                     seen.values.toList()
                 })
             }

@@ -34,7 +34,7 @@ fun discoverHosts(context: Context): Flow<List<Found>> = callbackFlow {
     val listener = object : NsdManager.DiscoveryListener {
         override fun onServiceFound(service: NsdServiceInfo) {
             val name = service.serviceName
-            if (name in watches) return
+            if (name in watches || watches.size >= MAX_FOUND) return
             val watch = object : NsdManager.ServiceInfoCallback {
                 override fun onServiceUpdated(info: NsdServiceInfo) {
                     val address = info.hostAddresses.firstOrNull { it is Inet4Address }?.hostAddress ?: return

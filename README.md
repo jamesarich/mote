@@ -15,7 +15,8 @@ Each host shows a 10-digit pairing code, and announces itself on the network so 
 | Windows, Linux on X11 | `./kotlin run -m hostApp` |
 
 - **Mac:** allow Screen Recording, Accessibility and Local Network when asked, then reopen Mote. The address and pairing code are in its menu-bar item, which also says if a permission is missing. `Mote.app/Contents/MacOS/mote pin` prints them.
-- **GNOME:** installs a user service that starts with your session. `host-linux/mote.py pin` prints the address and pairing code again.
+- **GNOME:** installs a user service that starts with your session. `host-linux/mote.py pin` prints the address and pairing code again. It is found on the network when Avahi is running.
+- **Windows, X11:** prints the address and pairing code when it starts; `./kotlin run -m hostApp -- pin` prints them again.
 
 ## 2. Open a client
 
@@ -25,7 +26,7 @@ Each host shows a 10-digit pairing code, and announces itself on the network so 
 | Mac, Linux, Windows | `./kotlin run -m desktopApp` |
 | iPhone, iPad | `./kotlin build -m iosApp` (builds; not yet run on a device) |
 
-Hosts on the same network appear under **On this network**: choose one and enter its pairing code. If a host is not listed, choose **Add host** and enter its address too.
+Hosts on the same network appear under **On this network**: choose one and enter its pairing code. If a host is not listed, choose **Add host** and enter its address too. The code is typed once; the client remembers the host after that.
 
 To skip the form, the desktop client takes `-- --host <ip> --code <pairing code> --name <name>`, and a debug Android build takes `adb shell am start -n dev.mote.client/.MainActivity -e host <ip> -e code <pairing code> -e name <name>`.
 
@@ -43,6 +44,7 @@ A panel that loses its host says why and offers Reconnect. After a refused pairi
 ## Limits
 
 - Android 14 or later.
+- Hosts are found by mDNS, so only on the same network segment, and over IPv4. Others are added by address.
 - Ten wrong pairing codes lock a host until it restarts.
 - Video is H.264 or HEVC when both ends have it, JPEG otherwise. The Mac host encodes both, the GNOME host encodes what its GStreamer has, and the JVM host sends JPEG. Android decodes both; the desktop and iOS clients take JPEG.
 - A host captures only while a client is connected, one display at a time.
@@ -50,11 +52,12 @@ A panel that loses its host says why and offers Reconnect. After a refused pairi
 
 ## Security
 
-- Every connection is TLS 1.3 with a key the host makes for itself on first start. Between the hosts here and a client with a current TLS library the key exchange is the hybrid post-quantum X25519MLKEM768; older ones fall back to X25519.
+- Every connection is TLS 1.3 with a key the host makes for itself on first start. All three hosts accept the hybrid post-quantum key exchange X25519MLKEM768, measured with an OpenSSL 4 client. A client uses it when its platform's TLS offers it, and X25519 otherwise.
 - The pairing code is the host's PIN plus 4 digits tied to its key. A client checks those digits before it sends anything, so another computer answering at that address gets nothing. After pairing the client only talks to that key.
 - Someone on your network who answers in the host's place during the first pairing has a 1 in 10,000 chance of guessing the 4 digits. The client then says the code is not for that host.
 - A host that is reinstalled gets a new key and a new pairing code; clients refuse it until you enter the new code.
-- The host's key is a file only your user can read: `~/Library/Application Support/Mote/identity.p12` on a Mac, `~/.config/mote/` on Linux.
+- The host's key is a file only your user can read: `~/Library/Application Support/Mote/identity.p12` on a Mac, `~/.config/mote/` on Linux, `%APPDATA%\mote\` on Windows. Delete it to get a new key and pairing code.
+- A host's name and address on the network are a hint, not proof: only the pairing code decides which computer a client talks to.
 
 ## Logs
 

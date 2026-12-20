@@ -2,6 +2,7 @@
 
 package dev.mote.client
 
+import kotlin.concurrent.AtomicReference
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -111,7 +112,7 @@ private fun leaf(trust: sec_trust_t): ByteArray? {
 
 internal actual suspend fun openTransport(host: String, port: Int, timeoutMillis: Long): Transport {
     val queue = dispatch_queue_create("dev.mote.link", null)
-    var certificate: ByteArray? = null
+    val offered = AtomicReference<ByteArray?>(null)
     val parameters = nw_parameters_create_secure_tcp(
         { options ->
             val security = nw_tls_copy_sec_protocol_options(options)
@@ -120,7 +121,8 @@ internal actual suspend fun openTransport(host: String, port: Int, timeoutMillis
             sec_protocol_options_set_verify_block(
                 security,
                 { _, trust, complete ->
-                    certificate = leaf(trust)
+                    val certificate = leaf(trust)
+                    offered.value = certificate
                     complete?.invoke(certificate != null)
                 },
                 queue,
@@ -149,7 +151,7 @@ internal actual suspend fun openTransport(host: String, port: Int, timeoutMillis
                 nw_connection_start(connection)
             }
         }
-        return NetworkTransport(connection, certificate ?: throw ConnectionError("the host offered no certificate"))
+        return NetworkTransport(connection, offered.value ?: throw ConnectionError("the host offered no certificate"))
     } catch (e: Throwable) {
         nw_connection_cancel(connection)
         throw e

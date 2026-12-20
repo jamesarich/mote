@@ -47,4 +47,25 @@ class TrustTest {
         assertEquals(Found("den", "den.local:7879"), Found.of("den", "den.local.", 7879))
         assertEquals(Found("192.168.1.6", "192.168.1.6"), Found.of("", "192.168.1.6", 7878))
     }
+
+    // PROTOCOL.md, Channel: once a client keeps a fingerprint it closes any connection with another certificate,
+    // so a later pairing result must not replace the kept one.
+    @Test
+    fun aKeptFingerprintIsNotReplaced() {
+        val hosts = Hosts(MemorySettings())
+        hosts.put(Host("id", "desk", "192.168.1.5", "1234567890"), 0)
+        hosts.paired("id", "aa")
+        hosts.paired("id", "bb")
+        assertEquals("aa", hosts.load().single().fingerprint)
+    }
+}
+
+private class MemorySettings : Settings {
+    private val values = HashMap<String, String>()
+
+    override fun getString(key: String): String? = values[key]
+
+    override fun putString(key: String, value: String) {
+        values[key] = value
+    }
 }

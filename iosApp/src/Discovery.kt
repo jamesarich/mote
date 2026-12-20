@@ -30,6 +30,7 @@ fun discoverHosts(): Flow<List<Found>> = callbackFlow {
     val browsing = object : NSObject(), NSNetServiceBrowserDelegateProtocol {
         @ObjCSignatureOverride
         override fun netServiceBrowser(browser: NSNetServiceBrowser, didFindService: NSNetService, moreComing: Boolean) {
+            if (services.size >= MAX_FOUND && didFindService.name !in services) return
             services[didFindService.name] = didFindService
             didFindService.delegate = resolved
             didFindService.resolveWithTimeout(5.0)
@@ -46,6 +47,9 @@ fun discoverHosts(): Flow<List<Found>> = callbackFlow {
     browser.delegate = browsing
     browser.searchForServicesOfType("_mote._tcp.", inDomain = "local.")
     awaitClose {
+        // The delegates are held weakly by their owners, so they must stay reachable until here.
+        if (browser.delegate === browsing) browser.delegate = null
+        services.values.forEach { if (it.delegate === resolved) it.delegate = null }
         browser.stop()
         services.values.forEach { it.stop() }
     }

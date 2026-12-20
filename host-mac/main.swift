@@ -733,7 +733,7 @@ final class Server: @unchecked Sendable {
         guard clients[ObjectIdentifier(c)] != nil else { return }
         if !c.authed {
             guard type == Msg.hello, let hello = parseHello(b) else { return close(c) }
-            if failures < maxAuthFailures && hello.pin == pin {
+            if failures < maxAuthFailures && sameText(hello.pin, pin) {
                 join(c, hello)
             } else {
                 failures += 1
@@ -973,6 +973,14 @@ func openssl(_ arguments: [String]) -> Bool {
 }
 
 /// The PIN followed by the 4 check digits that tie it to this host's certificate.
+/// Compares in time that does not depend on where the texts differ.
+func sameText(_ a: String, _ b: String) -> Bool {
+    let x = Array(a.utf8), y = Array(b.utf8)
+    var difference = UInt8(x.count == y.count ? 0 : 1)
+    for i in 0..<max(x.count, y.count) { difference |= (i < x.count ? x[i] : 0) ^ (i < y.count ? y[i] : 0) }
+    return difference == 0
+}
+
 func pairingCode(pin: String, fingerprint: Data) -> String {
     let mac = HMAC<SHA256>.authenticationCode(for: fingerprint, using: SymmetricKey(data: Data(pin.utf8)))
     let value = Array(mac).prefix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
