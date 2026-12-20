@@ -6,7 +6,7 @@
 
 ## 1. Start a host
 
-Each host prints its address and a 6-digit PIN.
+Each host shows a 10-digit pairing code, and announces itself on the network so clients can find it.
 
 | Computer | Command |
 | --- | --- |
@@ -14,8 +14,8 @@ Each host prints its address and a 6-digit PIN.
 | Linux, GNOME on Wayland | `host-linux/install.sh` |
 | Windows, Linux on X11 | `./kotlin run -m hostApp` |
 
-- **Mac:** allow Screen Recording and Accessibility when asked, then reopen Mote. The address and PIN are in its menu-bar item, which also says if a permission is missing.
-- **GNOME:** installs a user service that starts with your session. `host-linux/mote.py pin` prints the address and PIN again.
+- **Mac:** allow Screen Recording, Accessibility and Local Network when asked, then reopen Mote. The address and pairing code are in its menu-bar item, which also says if a permission is missing. `Mote.app/Contents/MacOS/mote pin` prints them.
+- **GNOME:** installs a user service that starts with your session. `host-linux/mote.py pin` prints the address and pairing code again.
 
 ## 2. Open a client
 
@@ -25,9 +25,9 @@ Each host prints its address and a 6-digit PIN.
 | Mac, Linux, Windows | `./kotlin run -m desktopApp` |
 | iPhone, iPad | `./kotlin build -m iosApp` (builds; not yet run on a device) |
 
-Choose **Add host**, enter a name, the address and the PIN, then open it.
+Hosts on the same network appear under **On this network**: choose one and enter its pairing code. If a host is not listed, choose **Add host** and enter its address too.
 
-To skip the form, the desktop client takes `-- --host <ip> --pin <pin> --name <name>`, and a debug Android build takes `adb shell am start -n dev.mote.client/.MainActivity -e host <ip> -e pin <pin> -e name <name>`.
+To skip the form, the desktop client takes `-- --host <ip> --code <pairing code> --name <name>`, and a debug Android build takes `adb shell am start -n dev.mote.client/.MainActivity -e host <ip> -e code <pairing code> -e name <name>`.
 
 ## In a session
 
@@ -38,14 +38,23 @@ The button at the top opens the toolbar:
 - **On-screen keyboard** (Android, iOS) types text. Shortcuts need a hardware keyboard.
 - **Switch display** appears when the host has more than one.
 
-A panel that loses its host says why and offers Reconnect. After a refused PIN it waits for you to correct the PIN in the host list.
+A panel that loses its host says why and offers Reconnect. After a refused pairing code it waits for you to correct the code in the host list.
 
 ## Limits
 
-- Nothing is encrypted and the PIN is the only check. Use it on a network you trust. Ten wrong PINs lock a host until it restarts.
+- Android 14 or later.
+- Ten wrong pairing codes lock a host until it restarts.
 - Video is H.264 or HEVC when both ends have it, JPEG otherwise. The Mac host encodes both, the GNOME host encodes what its GStreamer has, and the JVM host sends JPEG. Android decodes both; the desktop and iOS clients take JPEG.
 - A host captures only while a client is connected, one display at a time.
 - The Mac host skips clipboard entries a password manager marks concealed. The other hosts do not.
+
+## Security
+
+- Every connection is TLS 1.3 with a key the host makes for itself on first start. Between the hosts here and a client with a current TLS library the key exchange is the hybrid post-quantum X25519MLKEM768; older ones fall back to X25519.
+- The pairing code is the host's PIN plus 4 digits tied to its key. A client checks those digits before it sends anything, so another computer answering at that address gets nothing. After pairing the client only talks to that key.
+- Someone on your network who answers in the host's place during the first pairing has a 1 in 10,000 chance of guessing the 4 digits. The client then says the code is not for that host.
+- A host that is reinstalled gets a new key and a new pairing code; clients refuse it until you enter the new code.
+- The host's key is a file only your user can read: `~/Library/Application Support/Mote/identity.p12` on a Mac, `~/.config/mote/` on Linux.
 
 ## Logs
 

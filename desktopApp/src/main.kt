@@ -1,6 +1,7 @@
 package dev.mote.client
 
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
@@ -45,6 +46,7 @@ fun main(args: Array<String>) {
         val hosts = remember { mutableStateListOf<Host>().apply { addAll(store.load()) } }
         val open = remember { mutableStateListOf<String>().apply { first?.let { add(it.id) } } }
         var listFocus by remember { mutableStateOf(0) }
+        val found by remember { discoverHosts() }.collectAsState(emptyList())
         fun reload() {
             hosts.clear()
             hosts.addAll(store.load())
@@ -61,6 +63,7 @@ fun main(args: Array<String>) {
             MoteTheme {
                 HostListScreen(
                     hosts = hosts,
+                    found = found,
                     onOpen = { if (it.id !in open) open.add(it.id) },
                     onSave = { host, index ->
                         store.put(host, index)

@@ -5,8 +5,11 @@ import android.content.pm.ApplicationInfo
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.core.view.WindowCompat
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.remember
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /** The host list. Tapping a host opens its session in a separate task. */
 class MainActivity : ComponentActivity() {
@@ -18,8 +21,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             MoteTheme {
+                val found by remember { discoverHosts(applicationContext) }.collectAsStateWithLifecycle(emptyList())
                 HostListScreen(
                     hosts = hosts,
+                    found = found,
                     onOpen = { SessionActivity.open(this, it) },
                     onSave = { host, index ->
                         store.put(host, index)

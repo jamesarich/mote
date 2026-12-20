@@ -31,4 +31,20 @@ class TrustTest {
         val codeForOther = Pairing.code("123456", Pairing.fingerprint(other))
         assertEquals(Trust.HostChanged, trust(codeForOther, kept = hex(Pairing.fingerprint(certificate)), other))
     }
+
+    // A found host is offered only until it is saved, and once however many interfaces announce it.
+    @Test
+    fun foundHostsThatAreSavedOrRepeatedAreNotOffered() {
+        val saved = listOf(Host("id", "desk", "192.168.1.5", "1234567890"))
+        val found = listOf(Found("desk", "192.168.1.5"), Found("den", "192.168.1.6"), Found("den", "192.168.1.6"))
+        assertEquals(listOf(Found("den", "192.168.1.6")), unsaved(found, saved))
+    }
+
+    // PROTOCOL.md: port 7878 by default, and the saved form of an address leaves the default port out.
+    @Test
+    fun aFoundHostTakesTheSavedFormOfItsAddress() {
+        assertEquals(Found("den", "192.168.1.6"), Found.of("den", "192.168.1.6", 7878))
+        assertEquals(Found("den", "den.local:7879"), Found.of("den", "den.local.", 7879))
+        assertEquals(Found("192.168.1.6", "192.168.1.6"), Found.of("", "192.168.1.6", 7878))
+    }
 }

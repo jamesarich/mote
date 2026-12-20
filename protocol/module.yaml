@@ -8,4 +8,4 @@ apply:
 settings:
   android:
     namespace: dev.mote.protocol
-    minSdk: 29
+    minSdk: 34

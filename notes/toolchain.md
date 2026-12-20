@@ -11,7 +11,7 @@ Build with `./kotlin` (Kotlin Toolchain), never Gradle.
 ## Modules
 
 - Common code is `src/`, platform code `src@jvm/`, `src@android/`, `src@ios/`, tests `test/`.
-- `shared` has an alias `skia: [jvm, iosArm64, iosSimulatorArm64]` for code desktop and iOS share, in `src@skia/`.
+- `shared` has an alias `skia: [jvm, iosArm64, iosSimulatorArm64]` for code desktop and iOS share, in `src@skia/`, and `jsse: [jvm, android]` for the TLS transport, in `src@jsse/`.
 - A new module goes in `project.yaml`.
 - `iosApp/module.xcodeproj` is generated once; delete it to regenerate.
 - Common code in `shared` uses `Dispatchers.Default`. `Dispatchers.IO` is not visible to it on iOS.

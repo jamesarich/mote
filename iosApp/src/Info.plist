@@ -20,8 +20,12 @@
         <string>$(MARKETING_VERSION)</string>
         <key>CFBundleVersion</key>
         <string>$(CURRENT_PROJECT_VERSION)</string>
+        <key>NSBonjourServices</key>
+        <array>
+            <string>_mote._tcp</string>
+        </array>
         <key>NSLocalNetworkUsageDescription</key>
-        <string>Mote connects to the computer you choose on your local network.</string>
+        <string>Mote finds and connects to your computers on your local network.</string>
         <key>UILaunchScreen</key>
         <dict>
             <key>UIColorName</key>

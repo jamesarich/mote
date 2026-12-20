@@ -46,6 +46,25 @@ data class Host(val id: String, val name: String, val address: String, val code:
     }
 }
 
+/** A host seen on the network. Nothing in it is trusted: pairing with its code decides. */
+data class Found(val name: String, val address: String) {
+    companion object {
+        /** A found host's address as a saved host would store it; [host] is an IP address or a name. */
+        fun of(name: String, host: String, port: Int): Found? {
+            val bare = host.removeSuffix(".")
+            // A bare IPv6 address cannot carry a port in the saved form.
+            val text = if (':' in bare) bare else "$bare:$port"
+            return Host.normalize(text)?.let { Found(name.ifBlank { it }, it) }
+        }
+    }
+}
+
+/** The [found] hosts that are not saved yet, one per address. */
+fun unsaved(found: List<Found>, hosts: List<Host>): List<Found> {
+    val known = hosts.mapTo(HashSet()) { it.address }
+    return found.filter { it.address !in known }.distinctBy { it.address }
+}
+
 /** A small key-value store each platform provides. */
 interface Settings {
     fun getString(key: String): String?

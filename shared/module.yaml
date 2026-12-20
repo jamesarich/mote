@@ -27,4 +27,4 @@ settings:
       packageName: dev.mote.resources
   android:
     namespace: dev.mote.shared
-    minSdk: 29
+    minSdk: 34

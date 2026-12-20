@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -24,6 +25,7 @@ fun App() {
     val toggles = remember { IosSettings("toggles") }
     val hosts = remember { mutableStateListOf<Host>().apply { addAll(store.load()) } }
     var openId by remember { mutableStateOf<String?>(null) }
+    val found by remember { discoverHosts() }.collectAsState(emptyList())
     fun reload() {
         hosts.clear()
         hosts.addAll(store.load())
@@ -34,6 +36,7 @@ fun App() {
         MoteTheme {
             HostListScreen(
                 hosts = hosts,
+                found = found,
                 onOpen = { openId = it.id },
                 onSave = { host, index ->
                     store.put(host, index)

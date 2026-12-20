@@ -7,10 +7,11 @@ dependencies:
   - //shared
   - $libs.androidx.activity.compose
   - $libs.kotlinx.coroutines.android
+  - $libs.androidx.lifecycle.runtime.compose
 
 settings:
   compose: enabled
   android:
     applicationId: dev.mote.client
     namespace: dev.mote.client
-    minSdk: 29
+    minSdk: 34

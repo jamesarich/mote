@@ -595,6 +595,7 @@ final class Server: @unchecked Sendable {
     private var cursorOn = false // main thread only
     private var cursorTick = 0 // main thread only
     var onCount: ((Int) -> Void)?
+    var onAdvertised: (() -> Void)?
 
     /// Called on the main thread. Sends the Mac clipboard to subscribed clients when it changes,
     /// skipping entries a password manager marked as concealed.
@@ -1061,6 +1062,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.terminate(nil)
         }
     }
+}
+
+if CommandLine.arguments.dropFirst().first == "pin" {
+    guard let pin = UserDefaults.standard.string(forKey: "pin"), let (_, fingerprint) = loadIdentity() else {
+        print("Mote has not run yet")
+        exit(1)
+    }
+    print("address \(lanAddress()), pairing code \(pairingCode(pin: pin, fingerprint: fingerprint))")
+    exit(0)
 }
 
 let app = NSApplication.shared

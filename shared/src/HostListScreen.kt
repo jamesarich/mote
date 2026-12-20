@@ -24,6 +24,7 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -71,12 +72,15 @@ fun HostListScreen(
     onOpen: (Host) -> Unit,
     onSave: (Host, Int) -> Unit,
     onRemove: (Host) -> Unit,
+    found: List<Found> = emptyList(),
 ) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val snackbars = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var adding by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pairing by remember { mutableStateOf<Found?>(null) }
+    val nearby = unsaved(found, hosts)
 
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -96,7 +100,7 @@ fun HostListScreen(
         },
         snackbarHost = { SnackbarHost(snackbars) },
     ) { padding ->
-        if (hosts.isEmpty()) {
+        if (hosts.isEmpty() && nearby.isEmpty()) {
             EmptyState(Modifier.padding(padding).fillMaxSize())
         } else {
             LazyColumn(
@@ -133,18 +137,41 @@ fun HostListScreen(
                         )
                     }
                 }
+                if (nearby.isNotEmpty()) {
+                    item(key = "found") {
+                        Box(Modifier.fillMaxWidth().animateItem(), contentAlignment = Alignment.TopCenter) {
+                            Text(
+                                stringResource(Res.string.found_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(start = 16.dp, top = 12.dp),
+                            )
+                        }
+                    }
+                    items(nearby, key = { "found:${it.address}" }) { place ->
+                        Box(Modifier.fillMaxWidth().animateItem(), contentAlignment = Alignment.TopCenter) {
+                            FoundCard(place, onPair = { pairing = place }, modifier = Modifier.widthIn(max = 640.dp))
+                        }
+                    }
+                }
             }
         }
     }
 
     if (adding) {
-        HostDialog(host = null, others = hosts, onDismiss = { adding = false }) {
+        HostDialog(host = null, found = null, others = hosts, onDismiss = { adding = false }) {
             onSave(it, Int.MAX_VALUE)
             adding = false
         }
     }
+    pairing?.let { place ->
+        HostDialog(host = null, found = place, others = hosts, onDismiss = { pairing = null }) {
+            onSave(it, Int.MAX_VALUE)
+            pairing = null
+        }
+    }
     hosts.firstOrNull { it.id == editingId }?.let { current ->
-        HostDialog(host = current, others = hosts, onDismiss = { editingId = null }) {
+        HostDialog(host = current, found = null, others = hosts, onDismiss = { editingId = null }) {
             onSave(it, Int.MAX_VALUE)
             editingId = null
         }
@@ -181,6 +208,29 @@ private fun HostCard(host: Host, onOpen: () -> Unit, onEdit: () -> Unit, onRemov
     }
 }
 
+/** A host seen on the network that is not saved yet. */
+@Composable
+private fun FoundCard(place: Found, onPair: () -> Unit, modifier: Modifier = Modifier) {
+    val pair = stringResource(Res.string.pair_named_host, place.name)
+    OutlinedCard(
+        onClick = onPair,
+        modifier = modifier.fillMaxWidth().semantics {
+            onClick(label = pair) {
+                onPair()
+                true
+            }
+        },
+    ) {
+        ListItem(
+            supportingContent = { Text(place.address, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            leadingContent = { Icon(MoteIcons.Add, contentDescription = null) },
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        ) {
+            Text(place.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
 @Composable
 private fun EmptyState(modifier: Modifier = Modifier) {
     Column(modifier.padding(32.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
@@ -200,11 +250,11 @@ private fun EmptyState(modifier: Modifier = Modifier) {
     }
 }
 
-/** Adds a host, or edits [host]. [others] are the saved hosts an address must not repeat. */
+/** Adds a host, starting from [found] when it was seen on the network, or edits [host]. [others] are the saved hosts an address must not repeat. */
 @Composable
-private fun HostDialog(host: Host?, others: List<Host>, onDismiss: () -> Unit, onSave: (Host) -> Unit) {
-    val nameField = rememberTextFieldState(host?.name.orEmpty())
-    val addressField = rememberTextFieldState(host?.address.orEmpty())
+private fun HostDialog(host: Host?, found: Found?, others: List<Host>, onDismiss: () -> Unit, onSave: (Host) -> Unit) {
+    val nameField = rememberTextFieldState(host?.name ?: found?.name.orEmpty())
+    val addressField = rememberTextFieldState(host?.address ?: found?.address.orEmpty())
     val codeField = rememberTextFieldState(host?.code.orEmpty())
     val name = nameField.text.toString()
     val address = addressField.text.toString()
@@ -240,7 +290,7 @@ private fun HostDialog(host: Host?, others: List<Host>, onDismiss: () -> Unit, o
                     label = { Text(stringResource(Res.string.field_name)) },
                     lineLimits = TextFieldLineLimits.SingleLine,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                    modifier = Modifier.fillMaxWidth().focusRequester(first),
+                    modifier = if (found == null) Modifier.fillMaxWidth().focusRequester(first) else Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     state = addressField,
@@ -259,7 +309,8 @@ private fun HostDialog(host: Host?, others: List<Host>, onDismiss: () -> Unit, o
                     lineLimits = TextFieldLineLimits.SingleLine,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
                     onKeyboardAction = { result?.let(onSave) },
-                    modifier = Modifier.fillMaxWidth(),
+                    // A found host only lacks its code.
+                    modifier = if (found == null) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().focusRequester(first),
                 )
             }
         },
