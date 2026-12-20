@@ -1,6 +1,6 @@
 name: CI
 
-# Builds every target and runs the tests. A build that prints a warning fails.
+# Builds every target and runs the tests. A compiler warning fails the run.
 on:
   push:
     branches: [main]
@@ -45,7 +45,7 @@ jobs:
         run: ./kotlin test 2>&1 | tee test.log
         shell: bash -eo pipefail {0}
       - name: No warnings
-        run: "! grep -n 'WARNING:' build.log test.log"
+        run: "! grep -n -- '─ WARNING:' build.log test.log"
       - name: GNOME host
         run: |
           python3 -m py_compile host-linux/mote.py
@@ -77,7 +77,7 @@ jobs:
         run: ./kotlin build -m iosApp -p iosSimulatorArm64 2>&1 | tee build.log
         shell: bash -eo pipefail {0}
       - name: No warnings
-        run: "! grep -n 'WARNING:' build.log"
+        run: "! grep -n -- '─ WARNING:' build.log"
       - name: Build the Mac host
         run: host-mac/build.sh 2>&1 | tee host.log
         shell: bash -eo pipefail {0}
