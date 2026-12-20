@@ -17,7 +17,7 @@ fun discoverHosts(context: Context): Flow<List<Found>> = callbackFlow {
     val watches = HashMap<String, NsdManager.ServiceInfoCallback>()
 
     fun publish() {
-        trySend(synchronized(seen) { seen.values.toList() })
+        val _ = trySend(synchronized(seen) { seen.values.toList() })
     }
 
     fun forget(name: String) {

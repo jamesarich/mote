@@ -24,7 +24,7 @@ fun discoverHosts(): Flow<List<Found>> = callbackFlow {
             val host = sender.hostName ?: return
             val found = Found.of(sender.name, host, sender.port.toInt()) ?: return
             seen[sender.name] = found
-            trySend(seen.values.toList())
+            val _ = trySend(seen.values.toList())
         }
     }
     val browsing = object : NSObject(), NSNetServiceBrowserDelegateProtocol {
@@ -40,7 +40,7 @@ fun discoverHosts(): Flow<List<Found>> = callbackFlow {
         override fun netServiceBrowser(browser: NSNetServiceBrowser, didRemoveService: NSNetService, moreComing: Boolean) {
             services.remove(didRemoveService.name)?.stop()
             seen.remove(didRemoveService.name)
-            trySend(seen.values.toList())
+            val _ = trySend(seen.values.toList())
         }
     }
     val browser = NSNetServiceBrowser()

@@ -34,13 +34,13 @@ fun discoverHosts(): Flow<List<Found>> = callbackFlow {
 
             override fun serviceRemoved(event: ServiceEvent) {
                 synchronized(seen) { seen.remove(event.name) }
-                trySend(synchronized(seen) { seen.values.toList() })
+                val _ = trySend(synchronized(seen) { seen.values.toList() })
             }
 
             override fun serviceResolved(event: ServiceEvent) {
                 val address = event.info.inet4Addresses.firstOrNull()?.hostAddress ?: return
                 val found = Found.of(event.name, address, event.info.port) ?: return
-                trySend(synchronized(seen) {
+                val _ = trySend(synchronized(seen) {
                     if (seen.size < MAX_FOUND || event.name in seen) seen[event.name] = found
                     seen.values.toList()
                 })
