@@ -45,7 +45,7 @@ A panel that loses its host says why and offers Reconnect. After a refused pairi
 
 - Android 14 or later.
 - Hosts are found by mDNS, so only on the same network segment, and over IPv4. Others are added by address.
-- Ten wrong pairing codes lock a host until it restarts.
+- A host that has refused ten codes refuses every code until it restarts. A code mistyped in its last 4 digits never reaches the host.
 - Video is H.264 or HEVC when both ends have it, JPEG otherwise. The Mac host encodes both, the GNOME host encodes what its GStreamer has, and the JVM host sends JPEG. Android decodes both; the desktop and iOS clients take JPEG.
 - A host captures only while a client is connected, one display at a time.
 - The Mac host skips clipboard entries a password manager marks concealed. The other hosts do not.

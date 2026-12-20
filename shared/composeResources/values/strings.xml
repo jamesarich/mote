@@ -32,7 +32,7 @@
     <string name="bad_data_title">%1$s sent something unexpected</string>
     <string name="bad_data_body">The app and the host may be different versions of Mote.</string>
     <string name="wrong_pin_title">%1$s refused the pairing code</string>
-    <string name="wrong_pin_body">Correct the code in the host list and this panel reconnects. After ten wrong codes a host refuses every code until Mote is restarted there.</string>
+    <string name="wrong_pin_body">Correct the code in the host list and this panel reconnects. After it has refused ten codes a host refuses every code until Mote is restarted there.</string>
     <string name="wrong_code_title">The pairing code is not for %1$s</string>
     <string name="wrong_code_body">The computer at this address is not the one showing that code, or the code has a typo. Nothing was sent to it. Check the code and the address in the host list.</string>
     <string name="host_changed_title">%1$s is not the computer you paired with</string>
